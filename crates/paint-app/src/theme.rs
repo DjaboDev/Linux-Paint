@@ -3,105 +3,183 @@ use gtk::prelude::*;
 
 use crate::config::ThemeMode;
 
-/// Minimal semantic CSS that adapts cleanly to any Linux GTK4 theme
-/// (GNOME Adwaita, KDE Breeze-GTK, Hyprland/Omarchy, XFCE, Cinnamon, COSMIC).
+/// Universal GTK4 semantic CSS that adapts cleanly to any Linux GTK4 theme
+/// (GNOME Adwaita/Default, KDE Breeze-GTK, Hyprland/Omarchy, XFCE, Cinnamon, COSMIC)
+/// without depending on Libadwaita-only color variables.
 const ADAPTIVE_CSS: &str = r#"
 .ribbon-tabs {
     padding: 2px 10px 0 10px;
     border-bottom: 1px solid alpha(currentColor, 0.12);
-    background-color: @window_bg_color;
+    background-color: @theme_bg_color;
 }
 
 .ribbon-tab-btn {
     border-radius: 6px 6px 0 0;
-    padding: 4px 14px;
-    min-height: 26px;
+    padding: 3px 14px;
+    min-height: 24px;
+    border: none;
     border-bottom: 2px solid transparent;
     background: transparent;
+    box-shadow: none;
+    font-size: 12.5px;
+}
+
+.ribbon-tab-btn:hover {
+    background-color: alpha(currentColor, 0.06);
 }
 
 .ribbon-tab-btn:checked {
-    border-bottom: 2px solid @accent_bg_color;
+    border-bottom: 2px solid @theme_selected_bg_color;
+    background-color: alpha(currentColor, 0.06);
     font-weight: 600;
 }
 
 .ribbon-bar {
-    background-color: @window_bg_color;
+    background-color: @theme_bg_color;
     border-bottom: 1px solid alpha(currentColor, 0.14);
 }
 
 .ribbon-group {
-    padding: 4px 8px 2px 8px;
+    padding: 4px 8px 3px 8px;
     border-right: 1px solid alpha(currentColor, 0.12);
 }
 
+.ribbon-group:last-child {
+    border-right: none;
+}
+
 .ribbon-group-caption {
-    font-size: 11px;
-    opacity: 0.72;
+    font-size: 10.5px;
+    opacity: 0.68;
     margin-top: 2px;
 }
 
-.ribbon-tool-btn {
-    padding: 3px;
+.ribbon-small-btn,
+.ribbon-small-btn > button {
+    padding: 1px 6px;
+    min-height: 22px;
+    min-width: 22px;
+    border-radius: 5px;
+    font-size: 12px;
+}
+
+.ribbon-arrow-btn,
+.ribbon-arrow-btn > button {
+    padding: 0 4px;
+    min-height: 16px;
     min-width: 26px;
-    min-height: 26px;
-    border-radius: 6px;
+    border-radius: 4px;
 }
 
-.ribbon-tool-btn:checked {
-    background-color: alpha(@accent_bg_color, 0.24);
-    box-shadow: inset 0 0 0 1px @accent_bg_color;
+.ribbon-tool-btn {
+    padding: 2px;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 5px;
 }
 
-.ribbon-large-btn {
+.ribbon-tool-btn-lg {
+    padding: 4px;
+    min-width: 28px;
+    min-height: 28px;
+    border-radius: 5px;
+}
+
+.ribbon-brush-btn {
     padding: 4px 8px;
-    min-height: 62px;
+    min-width: 44px;
+    min-height: 44px;
     border-radius: 6px;
 }
 
-.ribbon-large-btn:checked {
-    background-color: alpha(@accent_bg_color, 0.24);
-    box-shadow: inset 0 0 0 1px @accent_bg_color;
+.ribbon-select-btn {
+    padding: 3px 6px;
+    min-width: 48px;
+    min-height: 44px;
+    border-radius: 6px;
+    font-size: 11.5px;
+}
+
+.ribbon-large-btn,
+.ribbon-large-btn > button {
+    padding: 4px 8px;
+    min-height: 60px;
+    min-width: 46px;
+    border-radius: 6px;
+    font-size: 11.5px;
+}
+
+.ribbon-tool-btn:hover,
+.ribbon-tool-btn-lg:hover,
+.ribbon-brush-btn:hover,
+.ribbon-select-btn:hover,
+.ribbon-large-btn:hover,
+.ribbon-large-btn > button:hover,
+.ribbon-small-btn:hover,
+.ribbon-small-btn > button:hover,
+.ribbon-arrow-btn:hover,
+.ribbon-arrow-btn > button:hover,
+.color-slot-btn:hover {
+    background-color: alpha(currentColor, 0.08);
+}
+
+.ribbon-tool-btn:checked,
+.ribbon-tool-btn-lg:checked,
+.ribbon-brush-btn:checked,
+.ribbon-select-btn:checked,
+.ribbon-large-btn:checked,
+.ribbon-large-btn > button:checked,
+.color-slot-btn:checked {
+    background-color: alpha(@theme_selected_bg_color, 0.28);
+    box-shadow: inset 0 0 0 1px @theme_selected_bg_color;
 }
 
 .swatch-btn {
     padding: 1px;
     min-width: 20px;
     min-height: 20px;
-    border-radius: 4px;
-    border: 1px solid alpha(currentColor, 0.25);
+    border-radius: 3px;
+    border: 1px solid alpha(currentColor, 0.24);
 }
 
 .swatch-btn:hover {
-    border-color: @accent_bg_color;
+    border-color: @theme_selected_bg_color;
+}
+
+.swatch-btn:disabled {
+    opacity: 0.45;
+    border-color: alpha(currentColor, 0.14);
 }
 
 .color-slot-btn {
     padding: 4px 6px;
-    min-height: 62px;
+    min-height: 60px;
+    min-width: 44px;
     border-radius: 6px;
-}
-
-.color-slot-btn:checked {
-    background-color: alpha(@accent_bg_color, 0.22);
-    box-shadow: inset 0 0 0 1px @accent_bg_color;
+    font-size: 11.5px;
 }
 
 .workspace-bg {
-    background-color: shade(@window_bg_color, 0.90);
+    background-color: shade(@theme_bg_color, 0.78);
 }
 
 .statusbar {
-    padding: 2px 10px;
-    min-height: 28px;
+    padding: 1px 10px;
+    min-height: 26px;
     border-top: 1px solid alpha(currentColor, 0.12);
-    background-color: @window_bg_color;
-    font-size: 12px;
+    background-color: @theme_bg_color;
+    font-size: 11.5px;
+}
+
+.statusbar button {
+    min-height: 20px;
+    min-width: 20px;
+    padding: 0 5px;
 }
 
 .resize-badge {
-    background-color: @accent_bg_color;
-    color: @accent_fg_color;
+    background-color: @theme_selected_bg_color;
+    color: @theme_selected_fg_color;
     padding: 3px 10px;
     border-radius: 6px;
     font-weight: 600;
@@ -109,12 +187,64 @@ const ADAPTIVE_CSS: &str = r#"
 }
 
 .text-overlay-box {
-    border: 1px dashed @accent_bg_color;
+    border: 1.5px dashed @theme_selected_bg_color;
+    border-radius: 2px;
+    padding: 0;
 }
 
-.text-overlay-transparent textview,
-.text-overlay-transparent textview text {
-    background-color: transparent;
+.text-overlay-grip {
+    min-height: 14px;
+    background-color: alpha(@theme_selected_bg_color, 0.28);
+    border-bottom: 1px dashed alpha(@theme_selected_bg_color, 0.65);
+}
+
+.text-overlay-grip-dots {
+    font-size: 11px;
+    line-height: 1;
+    opacity: 0.8;
+    padding: 0;
+    margin: 0;
+}
+
+.text-overlay-resize {
+    min-width: 10px;
+    min-height: 10px;
+    background-color: @theme_selected_bg_color;
+    border: 1px solid white;
+    border-radius: 1px;
+}
+
+textview.paint-text-view,
+textview.paint-text-view > text {
+    background-image: none;
+    box-shadow: none;
+}
+
+.about-title {
+    font-size: 22px;
+    font-weight: 800;
+}
+
+.about-badge {
+    background-color: alpha(@theme_selected_bg_color, 0.22);
+    color: @theme_fg_color;
+    border: 1px solid alpha(@theme_selected_bg_color, 0.55);
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+}
+
+.about-card {
+    background-color: alpha(currentColor, 0.05);
+    border: 1px solid alpha(currentColor, 0.12);
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+
+.popover-active-item {
+    background-color: alpha(@theme_selected_bg_color, 0.24);
+    font-weight: 600;
 }
 "#;
 

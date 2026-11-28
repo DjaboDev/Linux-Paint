@@ -1,4 +1,5 @@
 mod canvas_widget;
+mod color_dialog;
 mod config;
 mod cutout_dialog;
 mod icons;

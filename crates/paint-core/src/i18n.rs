@@ -273,6 +273,22 @@ const PAIRS: &[(&str, &str)] = &[
         "Editor de imagens nativo em Rust e GTK4, com adaptação automática ao desktop Linux.",
         "Native Linux image editor built in Rust and GTK4, adapting automatically to your desktop environment.",
     ),
+    ("Opacidade", "Opacity"),
+    ("Cores básicas", "Basic colors"),
+    ("Atual", "Current"),
+    ("Nova cor", "New color"),
+    ("Abrir no GitHub", "Open on GitHub"),
+    (
+        "Rápido, leve e 100% local — suporte nativo a Wayland/X11, temas adaptativos e remoção de fundo com IA BiRefNet.",
+        "Fast, lightweight and 100% local — native Wayland/X11, adaptive desktop themes, and local BiRefNet AI cutout.",
+    ),
+    (
+        "Inspirado em ClassicPaint • Licença MIT • Independente da Microsoft",
+        "Inspired by ClassicPaint • MIT License • Independent of Microsoft",
+    ),
+    ("Arraste a borda para mover", "Drag border to move"),
+    ("Opções de seleção", "Selection options"),
+    ("Estilo de pincel", "Brush style"),
 ];
 
 #[cfg(test)]

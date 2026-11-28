@@ -11,6 +11,7 @@ use crate::theme::is_dark_theme;
 
 const MARGIN: f64 = 8.0;
 const HANDLE_SIZE: f64 = 7.0;
+const TEXT_GRIP_HEIGHT: i32 = 14;
 
 #[derive(Debug, Clone)]
 pub struct TextStyle {
@@ -121,12 +122,14 @@ pub struct CanvasWorkspace {
     pub resize_badge: gtk::Label,
     pub text_frame: gtk::Box,
     pub text_view: gtk::TextView,
+    text_css: gtk::CssProvider,
     pub state: Rc<RefCell<CanvasState>>,
     on_change: Rc<RefCell<Option<Box<dyn Fn()>>>>,
     on_pointer: Rc<RefCell<Option<Box<dyn Fn(Option<(i32, i32)>)>>>>,
     on_zoom: Rc<RefCell<Option<Box<dyn Fn(i32)>>>>,
     on_pick: Rc<RefCell<Option<Box<dyn Fn(Rgba, bool)>>>>,
     last_shift: Rc<Cell<bool>>,
+    last_hover_widget: Rc<Cell<(f64, f64)>>,
 }
 
 impl CanvasWorkspace {
@@ -138,6 +141,16 @@ impl CanvasWorkspace {
         let on_zoom: Rc<RefCell<Option<Box<dyn Fn(i32)>>>> = Rc::new(RefCell::new(None));
         let on_pick: Rc<RefCell<Option<Box<dyn Fn(Rgba, bool)>>>> = Rc::new(RefCell::new(None));
         let last_shift = Rc::new(Cell::new(false));
+        let last_hover_widget = Rc::new(Cell::new((MARGIN, MARGIN)));
+
+        let text_css = gtk::CssProvider::new();
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(
+                &display,
+                &text_css,
+                gtk::STYLE_PROVIDER_PRIORITY_USER,
+            );
+        }
 
         let root = gtk::Grid::new();
         root.set_hexpand(true);
@@ -160,29 +173,58 @@ impl CanvasWorkspace {
         let drawing_area = gtk::DrawingArea::new();
         drawing_area.set_focusable(true);
         drawing_area.set_can_focus(true);
-        drawing_area.set_halign(gtk::Align::Start);
-        drawing_area.set_valign(gtk::Align::Start);
+        drawing_area.set_hexpand(true);
+        drawing_area.set_vexpand(true);
+        drawing_area.set_halign(gtk::Align::Fill);
+        drawing_area.set_valign(gtk::Align::Fill);
 
-        // Text overlay widget mounted in a Fixed inside an Overlay over the canvas
-        let fixed_overlay = gtk::Fixed::new();
-        fixed_overlay.set_can_target(true);
-
+        // Text overlay widget mounted directly in Overlay (positioned via start/top margins so
+        // it NEVER intercepts pointer events outside the active text box!)
+        // Includes a top move-grip bar and bottom-right resize handle, matching MS Paint.
         let text_frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         text_frame.add_css_class("text-overlay-box");
+        text_frame.set_halign(gtk::Align::Start);
+        text_frame.set_valign(gtk::Align::Start);
         text_frame.set_visible(false);
 
+        let text_grip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        text_grip.add_css_class("text-overlay-grip");
+        text_grip.set_cursor_from_name(Some("move"));
+        text_grip.set_tooltip_text(Some(&paint_core::i18n::tr("Drag border to move")));
+        let grip_dots = gtk::Label::new(Some("⋯"));
+        grip_dots.set_hexpand(true);
+        grip_dots.set_halign(gtk::Align::Center);
+        grip_dots.add_css_class("text-overlay-grip-dots");
+        text_grip.append(&grip_dots);
+        text_frame.append(&text_grip);
+
         let text_view = gtk::TextView::new();
+        text_view.add_css_class("paint-text-view");
         text_view.set_wrap_mode(gtk::WrapMode::WordChar);
         text_view.set_hexpand(true);
         text_view.set_vexpand(true);
-        text_frame.append(&text_view);
+        text_view.set_top_margin(0);
+        text_view.set_bottom_margin(0);
+        text_view.set_left_margin(2);
+        text_view.set_right_margin(2);
 
-        fixed_overlay.put(&text_frame, 0.0, 0.0);
+        let text_resize_grip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        text_resize_grip.add_css_class("text-overlay-resize");
+        text_resize_grip.set_halign(gtk::Align::End);
+        text_resize_grip.set_valign(gtk::Align::End);
+        text_resize_grip.set_cursor_from_name(Some("nwse-resize"));
+
+        let text_inner_overlay = gtk::Overlay::new();
+        text_inner_overlay.set_hexpand(true);
+        text_inner_overlay.set_vexpand(true);
+        text_inner_overlay.set_child(Some(&text_view));
+        text_inner_overlay.add_overlay(&text_resize_grip);
+        text_frame.append(&text_inner_overlay);
 
         let canvas_overlay = gtk::Overlay::new();
         canvas_overlay.set_child(Some(&drawing_area));
-        canvas_overlay.add_overlay(&fixed_overlay);
-        canvas_overlay.set_measure_overlay(&fixed_overlay, false);
+        canvas_overlay.add_overlay(&text_frame);
+        canvas_overlay.set_measure_overlay(&text_frame, false);
 
         let scroll = gtk::ScrolledWindow::new();
         scroll.set_hexpand(true);
@@ -190,7 +232,7 @@ impl CanvasWorkspace {
         scroll.add_css_class("workspace-bg");
         scroll.set_child(Some(&canvas_overlay));
 
-        // Floating resize badge in viewport overlay
+        // Floating resize badge in viewport overlay (non-interactive)
         let viewport_overlay = gtk::Overlay::new();
         viewport_overlay.set_child(Some(&scroll));
         let resize_badge = gtk::Label::new(None);
@@ -199,6 +241,7 @@ impl CanvasWorkspace {
         resize_badge.set_valign(gtk::Align::End);
         resize_badge.set_margin_end(14);
         resize_badge.set_margin_bottom(14);
+        resize_badge.set_can_target(false);
         resize_badge.set_visible(false);
         viewport_overlay.add_overlay(&resize_badge);
 
@@ -217,17 +260,20 @@ impl CanvasWorkspace {
             resize_badge,
             text_frame,
             text_view,
+            text_css,
             state,
             on_change,
             on_pointer,
             on_zoom,
             on_pick,
             last_shift,
+            last_hover_widget,
         };
 
         ws.setup_drawing();
         ws.setup_rulers();
-        ws.setup_events(fixed_overlay);
+        ws.setup_text_overlay_gestures(&canvas_overlay);
+        ws.setup_events();
         ws.sync_canvas_size();
         ws
     }
@@ -295,6 +341,22 @@ impl CanvasWorkspace {
         if let Some(cb) = self.on_zoom.borrow().as_ref() {
             cb(clamped);
         }
+    }
+
+    /// Zooms while keeping `doc_pt` anchored at `vp_pt` inside the scrolled viewport.
+    pub fn set_zoom_at(&self, percent: i32, doc_pt: (f64, f64), vp_pt: (f64, f64)) {
+        self.set_zoom_percent(percent);
+        let new_zoom = self.state.borrow().zoom;
+        let target_x = (MARGIN + doc_pt.0 * new_zoom - vp_pt.0).max(0.0);
+        let target_y = (MARGIN + doc_pt.1 * new_zoom - vp_pt.1).max(0.0);
+        let h_adj = self.scroll.hadjustment();
+        let v_adj = self.scroll.vadjustment();
+        glib::idle_add_local_once(move || {
+            let max_x = (h_adj.upper() - h_adj.page_size()).max(0.0);
+            let max_y = (v_adj.upper() - v_adj.page_size()).max(0.0);
+            h_adj.set_value(target_x.clamp(0.0, max_x));
+            v_adj.set_value(target_y.clamp(0.0, max_y));
+        });
     }
 
     pub fn zoom_percent(&self) -> i32 {
@@ -393,34 +455,55 @@ impl CanvasWorkspace {
     }
 
     pub fn apply_text_widget_style(&self) {
-        let st = self.state.borrow();
-        let style = &st.text_style;
-        let zoom = st.zoom;
-        let color = st.active_text.as_ref().map(|t| t.color).unwrap_or(st.doc.primary);
-        let bg = if style.opaque_bg {
-            st.doc.secondary.to_hex()
-        } else {
-            "transparent".to_string()
+        let (style, zoom, color, secondary) = {
+            let st = self.state.borrow();
+            let color = st
+                .active_text
+                .as_ref()
+                .map(|t| t.color)
+                .unwrap_or(st.doc.primary);
+            (st.text_style.clone(), st.zoom, color, st.doc.secondary)
         };
-        if style.opaque_bg {
-            self.text_frame.remove_css_class("text-overlay-transparent");
+
+        let bg_css = if style.opaque_bg {
+            format!(
+                "background: {}; background-color: {};",
+                secondary.to_hex(),
+                secondary.to_hex()
+            )
         } else {
-            self.text_frame.add_css_class("text-overlay-transparent");
-        }
+            "background: none; background-color: transparent;".to_string()
+        };
+
         let px_size = ((style.size_pt as f64 * 96.0 / 72.0) * zoom).round().max(6.0) as i32;
         let weight = if style.bold { "700" } else { "400" };
         let fstyle = if style.italic { "italic" } else { "normal" };
         let family = style.family.replace('"', "");
+        let fg_hex = color.to_hex();
         let css = format!(
-            "textview, textview text {{ font-family: \"{family}\"; font-size: {px_size}px; font-weight: {weight}; font-style: {fstyle}; color: {}; background-color: {bg}; }}",
-            color.to_hex()
+            "textview.paint-text-view, textview.paint-text-view > text {{ font-family: \"{family}\"; font-size: {px_size}px; font-weight: {weight}; font-style: {fstyle}; color: {fg_hex}; caret-color: {fg_hex}; {bg_css} }}"
         );
-        let provider = gtk::CssProvider::new();
-        provider.load_from_string(&css);
-        #[allow(deprecated)]
-        self.text_view
-            .style_context()
-            .add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_USER);
+        self.text_css.load_from_string(&css);
+        self.apply_text_buffer_tags(&style);
+    }
+
+    fn apply_text_buffer_tags(&self, style: &TextStyle) {
+        let buf = self.text_view.buffer();
+        let table = buf.tag_table();
+        let tag = table.lookup("paint-deco").unwrap_or_else(|| {
+            let t = gtk::TextTag::new(Some("paint-deco"));
+            table.add(&t);
+            t
+        });
+        tag.set_underline(if style.underline {
+            pango::Underline::Single
+        } else {
+            pango::Underline::None
+        });
+        tag.set_strikethrough(style.strikethrough);
+        let start = buf.start_iter();
+        let end = buf.end_iter();
+        buf.apply_tag(&tag, &start, &end);
     }
 
     pub fn update_text_overlay_geometry(&self) {
@@ -428,16 +511,169 @@ impl CanvasWorkspace {
         let Some(at) = &st.active_text else {
             return;
         };
-        let x = MARGIN + at.origin.0 as f64 * st.zoom;
-        let y = MARGIN + at.origin.1 as f64 * st.zoom;
-        let w = (at.size.0 as f64 * st.zoom).round().max(24.0) as i32;
-        let h = (at.size.1 as f64 * st.zoom).round().max(24.0) as i32;
+        let x = (MARGIN + at.origin.0 as f64 * st.zoom).round().max(0.0) as i32;
+        let y = (MARGIN + at.origin.1 as f64 * st.zoom - TEXT_GRIP_HEIGHT as f64)
+            .round()
+            .max(0.0) as i32;
+        let w = (at.size.0 as f64 * st.zoom).round().max(32.0) as i32;
+        let h = (at.size.1 as f64 * st.zoom).round().max(24.0) as i32 + TEXT_GRIP_HEIGHT;
         drop(st);
 
+        self.text_frame.set_margin_start(x);
+        self.text_frame.set_margin_top(y);
         self.text_frame.set_size_request(w, h);
-        if let Some(parent) = self.text_frame.parent().and_downcast::<gtk::Fixed>() {
-            parent.move_(&self.text_frame, x, y);
+    }
+
+    fn setup_text_overlay_gestures(&self, canvas_overlay: &gtk::Overlay) {
+        // Attach a single Capture-phase GestureDrag to the FIXED (non-moving) `canvas_overlay`.
+        // Because `canvas_overlay` never moves while the text box moves or resizes, `(ox, oy)`
+        // stays 100% locked 1:1 to the mouse cursor with zero jitter, AND claiming the sequence
+        // prevents `drawing_area` from ever seeing the drag or creating a ghost/duplicate box!
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum TextBoxDrag {
+            None,
+            Move { orig_x: i32, orig_y: i32 },
+            Resize { orig_w: i32, orig_h: i32 },
         }
+
+        let overlay_drag = gtk::GestureDrag::new();
+        overlay_drag.set_button(1);
+        overlay_drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let drag_state = Rc::new(Cell::new(TextBoxDrag::None));
+
+        {
+            let ws = self.clone();
+            let ds = drag_state.clone();
+            overlay_drag.connect_drag_begin(move |g, x, y| {
+                let st = ws.state.borrow();
+                let Some(at) = &st.active_text else {
+                    ds.set(TextBoxDrag::None);
+                    g.set_state(gtk::EventSequenceState::Denied);
+                    return;
+                };
+                let fx = (MARGIN + at.origin.0 as f64 * st.zoom).round().max(0.0);
+                let fy = (MARGIN + at.origin.1 as f64 * st.zoom - TEXT_GRIP_HEIGHT as f64)
+                    .round()
+                    .max(0.0);
+                let fw = (at.size.0 as f64 * st.zoom).round().max(32.0);
+                let fh = (at.size.1 as f64 * st.zoom).round().max(24.0) + TEXT_GRIP_HEIGHT as f64;
+
+                // 1. Bottom-right resize handle hit test
+                if x >= fx + fw - 14.0
+                    && x <= fx + fw + 6.0
+                    && y >= fy + fh - 14.0
+                    && y <= fy + fh + 6.0
+                {
+                    ds.set(TextBoxDrag::Resize {
+                        orig_w: at.size.0,
+                        orig_h: at.size.1,
+                    });
+                    g.set_state(gtk::EventSequenceState::Claimed);
+                    return;
+                }
+
+                // 2. Top drag bar OR outer 5px dashed border hit test -> Move
+                let in_outer =
+                    x >= fx - 4.0 && x <= fx + fw + 4.0 && y >= fy - 4.0 && y <= fy + fh + 4.0;
+                let in_text_interior = x > fx + 5.0
+                    && x < fx + fw - 5.0
+                    && y > fy + TEXT_GRIP_HEIGHT as f64 + 2.0
+                    && y < fy + fh - 5.0;
+                if in_outer && !in_text_interior {
+                    ds.set(TextBoxDrag::Move {
+                        orig_x: at.origin.0,
+                        orig_y: at.origin.1,
+                    });
+                    g.set_state(gtk::EventSequenceState::Claimed);
+                    return;
+                }
+
+                // Inside TextView text area or outside the text box -> let child handle normally
+                ds.set(TextBoxDrag::None);
+                g.set_state(gtk::EventSequenceState::Denied);
+            });
+        }
+
+        {
+            let ws = self.clone();
+            let ds = drag_state.clone();
+            overlay_drag.connect_drag_update(move |_, ox, oy| {
+                match ds.get() {
+                    TextBoxDrag::None => return,
+                    TextBoxDrag::Move { orig_x, orig_y } => {
+                        let mut st = ws.state.borrow_mut();
+                        let zoom = st.zoom;
+                        let iw = st.doc.width() as i32;
+                        let ih = st.doc.height() as i32;
+                        if let Some(at) = &mut st.active_text {
+                            let max_x = (iw - 16).max(0);
+                            let max_y = (ih - 16).max(0);
+                            let nx = (orig_x + (ox / zoom).round() as i32).clamp(0, max_x);
+                            let ny = (orig_y + (oy / zoom).round() as i32).clamp(0, max_y);
+                            at.origin = (nx, ny);
+                        }
+                    }
+                    TextBoxDrag::Resize { orig_w, orig_h } => {
+                        let mut st = ws.state.borrow_mut();
+                        let zoom = st.zoom;
+                        let iw = st.doc.width() as i32;
+                        let ih = st.doc.height() as i32;
+                        if let Some(at) = &mut st.active_text {
+                            let max_w = (iw - at.origin.0).max(24);
+                            let max_h = (ih - at.origin.1).max(20);
+                            let nw = (orig_w + (ox / zoom).round() as i32).clamp(24, max_w);
+                            let nh = (orig_h + (oy / zoom).round() as i32).clamp(20, max_h);
+                            at.size = (nw, nh);
+                        }
+                    }
+                }
+                ws.update_text_overlay_geometry();
+            });
+        }
+
+        {
+            let ws = self.clone();
+            let ds = drag_state.clone();
+            overlay_drag.connect_drag_end(move |_, _, _| {
+                if ds.replace(TextBoxDrag::None) != TextBoxDrag::None {
+                    ws.text_view.grab_focus();
+                }
+            });
+        }
+
+        {
+            let ds = drag_state.clone();
+            overlay_drag.connect_cancel(move |_, _| {
+                ds.set(TextBoxDrag::None);
+            });
+        }
+
+        canvas_overlay.add_controller(overlay_drag);
+
+        // Keep underline/strikethrough tags applied and auto-grow height as user types
+        let ws_buf = self.clone();
+        self.text_view.buffer().connect_changed(move |buf| {
+            let style = ws_buf.state.borrow().text_style.clone();
+            ws_buf.apply_text_buffer_tags(&style);
+            let lines = buf.line_count().max(1);
+            let line_h = ((style.size_pt as f64 * 96.0 / 72.0) * 1.45).ceil() as i32;
+            let need_h = lines * line_h + 10;
+            let mut changed = false;
+            {
+                let mut st = ws_buf.state.borrow_mut();
+                let ih = st.doc.height() as i32;
+                if let Some(at) = &mut st.active_text {
+                    let max_h = (ih - at.origin.1).max(24);
+                    if need_h > at.size.1 && at.size.1 < max_h {
+                        at.size.1 = need_h.min(max_h);
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                ws_buf.update_text_overlay_geometry();
+            }
+        });
     }
 
     pub fn cancel_text(&self) {
@@ -539,19 +775,23 @@ impl CanvasWorkspace {
                 let _ = cr.stroke();
             }
 
-            // Selection outline
+            // High-contrast selection outline (white under-stroke + blue dashed over-stroke)
             if let Some(sel) = &st.doc.selection
                 && !sel.is_empty()
             {
-                cr.set_source_rgb(0.20, 0.52, 0.89);
-                cr.set_line_width(1.2 / zoom);
+                let rx = sel.bounds.x as f64;
+                let ry = sel.bounds.y as f64;
+                let rw = sel.bounds.w as f64;
+                let rh = sel.bounds.h as f64;
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.9);
+                cr.set_line_width(1.4 / zoom);
+                cr.set_dash(&[], 0.0);
+                cr.rectangle(rx, ry, rw, rh);
+                let _ = cr.stroke();
+                cr.set_source_rgb(0.16, 0.48, 0.90);
+                cr.set_line_width(1.4 / zoom);
                 cr.set_dash(&[4.0 / zoom, 3.0 / zoom], 0.0);
-                cr.rectangle(
-                    sel.bounds.x as f64,
-                    sel.bounds.y as f64,
-                    sel.bounds.w as f64,
-                    sel.bounds.h as f64,
-                );
+                cr.rectangle(rx, ry, rw, rh);
                 let _ = cr.stroke();
                 cr.set_dash(&[], 0.0);
             }
@@ -645,17 +885,28 @@ impl CanvasWorkspace {
         });
     }
 
-    fn setup_events(&self, _fixed_overlay: gtk::Fixed) {
-        // Mouse press/release for both Left (1) and Right (3) buttons
-        let click = gtk::GestureClick::new();
-        click.set_button(0);
+    fn setup_events(&self) {
+        // Primary drag/click gesture for Left (1) and Right (3) buttons.
+        // Using `GestureDrag` guarantees continuous pointer updates & reliable release
+        // even when dragging canvas resize handles or shapes outside the sheet bounds.
+        let drag_ctrl = gtk::GestureDrag::new();
+        drag_ctrl.set_button(0);
+        let drag_start = Rc::new(Cell::new((0.0f64, 0.0f64)));
 
         let ws_press = self.clone();
-        click.connect_pressed(move |gesture, _n_press, x, y| {
+        let start_b = drag_start.clone();
+        drag_ctrl.connect_drag_begin(move |gesture, x, y| {
             let btn = gesture.current_button();
             if btn != 1 && btn != 3 {
                 return;
             }
+            gesture.set_state(gtk::EventSequenceState::Claimed);
+            start_b.set((x, y));
+            let shift = gesture
+                .current_event_state()
+                .contains(gdk::ModifierType::SHIFT_MASK);
+            ws_press.last_shift.set(shift);
+
             let right = btn == 3;
             ws_press.drawing_area.grab_focus();
 
@@ -749,7 +1000,9 @@ impl CanvasWorkspace {
                         (st.zoom * 200.0).round() as i32
                     };
                     drop(st);
-                    ws_press.set_zoom_percent(next);
+                    let vp_w = ws_press.scroll.width().max(1) as f64;
+                    let vp_h = ws_press.scroll.height().max(1) as f64;
+                    ws_press.set_zoom_at(next, (pt.0 as f64, pt.1 as f64), (vp_w * 0.5, vp_h * 0.5));
                     return;
                 }
                 Tool::Bucket => {
@@ -769,7 +1022,6 @@ impl CanvasWorkspace {
                 Tool::Shape(kind) => {
                     st.doc.commit_selection();
                     st.drag = DragMode::Shape { right };
-                    let shift = ws_press.last_shift.get();
                     st.doc.update_shape_preview(kind, pt, pt, right, shift);
                     st.invalidate_surface();
                 }
@@ -779,74 +1031,24 @@ impl CanvasWorkspace {
             ws_press.emit_change();
         });
 
-        let ws_rel = self.clone();
-        click.connect_released(move |_gesture, _n_press, x, y| {
-            let mut st = ws_rel.state.borrow_mut();
-            let drag = st.drag;
-            st.drag = DragMode::None;
-            match drag {
-                DragMode::None => return,
-                DragMode::Stroke { .. } => {
-                    st.doc.end_stroke();
-                }
-                DragMode::Shape { .. } => {
-                    st.doc.commit_shape_preview();
-                    st.invalidate_surface();
-                }
-                DragMode::SelectLasso => {
-                    let pts = std::mem::take(&mut st.lasso_pts);
-                    st.doc.select_lasso(&pts);
-                }
-                DragMode::ResizeCanvas { orig_w, orig_h, .. } => {
-                    let preview = st.resize_preview.take();
-                    ws_rel.resize_badge.set_visible(false);
-                    if let Some((nw, nh)) = preview
-                        && (nw, nh) != (orig_w, orig_h)
-                    {
-                        let _ = st.doc.resize_document(nw, nh, false);
-                        st.invalidate_surface();
-                    }
-                }
-                DragMode::TextRect => {
-                    let start = st.start_doc;
-                    let end = widget_to_doc(&st, x, y);
-                    drop(st);
-                    ws_rel.begin_text_box(start, end);
-                    return;
-                }
-                DragMode::SelectRect | DragMode::MoveSelection { .. } => {}
-            }
-            drop(st);
-            ws_rel.sync_canvas_size();
-            ws_rel.drawing_area.queue_draw();
-            ws_rel.emit_change();
-        });
-
-        self.drawing_area.add_controller(click);
-
-        // Pointer motion
-        let motion = gtk::EventControllerMotion::new();
-        let ws_move = self.clone();
-        motion.connect_motion(move |ctrl, x, y| {
-            let shift = ctrl
+        let ws_upd = self.clone();
+        let start_u = drag_start.clone();
+        drag_ctrl.connect_drag_update(move |gesture, ox, oy| {
+            let (sx, sy) = start_u.get();
+            let x = sx + ox;
+            let y = sy + oy;
+            let shift = gesture
                 .current_event_state()
                 .contains(gdk::ModifierType::SHIFT_MASK);
-            ws_move.last_shift.set(shift);
+            ws_upd.last_shift.set(shift);
 
-            ws_move.update_cursor(Some((x, y)));
-
-            let mut st = ws_move.state.borrow_mut();
+            let mut st = ws_upd.state.borrow_mut();
             let pt = widget_to_doc(&st, x, y);
             st.pointer_doc = Some(pt);
 
             match st.drag {
                 DragMode::None => {
                     drop(st);
-                    ws_move.h_ruler.queue_draw();
-                    ws_move.v_ruler.queue_draw();
-                    if let Some(cb) = ws_move.on_pointer.borrow().as_ref() {
-                        cb(Some(pt));
-                    }
                     return;
                 }
                 DragMode::ResizeCanvas {
@@ -867,10 +1069,28 @@ impl CanvasWorkspace {
                     };
                     if (nw as usize).saturating_mul(nh as usize) <= MAX_PIXELS {
                         st.resize_preview = Some((nw, nh));
-                        ws_move.resize_badge.set_text(&format!("{nw} × {nh} px"));
+                        ws_upd.resize_badge.set_text(&format!("{nw} × {nh} px"));
+                        let req_w = (nw.max(orig_w) as f64 * st.zoom).round() as i32
+                            + (MARGIN * 2.0) as i32
+                            + 24;
+                        let req_h = (nh.max(orig_h) as f64 * st.zoom).round() as i32
+                            + (MARGIN * 2.0) as i32
+                            + 24;
+                        drop(st);
+                        if req_w > ws_upd.drawing_area.content_width() {
+                            ws_upd.drawing_area.set_content_width(req_w);
+                        }
+                        if req_h > ws_upd.drawing_area.content_height() {
+                            ws_upd.drawing_area.set_content_height(req_h);
+                        }
+                        ws_upd.queue_overlay_redraw();
+                        if let Some(cb) = ws_upd.on_pointer.borrow().as_ref() {
+                            cb(Some(pt));
+                        }
+                        return;
                     }
                     drop(st);
-                    ws_move.queue_overlay_redraw();
+                    ws_upd.queue_overlay_redraw();
                     return;
                 }
                 DragMode::Stroke { right } => {
@@ -918,7 +1138,112 @@ impl CanvasWorkspace {
                 }
             }
             drop(st);
-            ws_move.queue_overlay_redraw();
+            ws_upd.queue_overlay_redraw();
+            if let Some(cb) = ws_upd.on_pointer.borrow().as_ref() {
+                cb(Some(pt));
+            }
+        });
+
+        let ws_rel = self.clone();
+        let start_e = drag_start.clone();
+        drag_ctrl.connect_drag_end(move |_gesture, ox, oy| {
+            let (sx, sy) = start_e.get();
+            let x = sx + ox;
+            let y = sy + oy;
+            let mut st = ws_rel.state.borrow_mut();
+            let drag = st.drag;
+            st.drag = DragMode::None;
+            match drag {
+                DragMode::None => return,
+                DragMode::Stroke { .. } => {
+                    st.doc.end_stroke();
+                }
+                DragMode::Shape { .. } => {
+                    st.doc.commit_shape_preview();
+                    st.invalidate_surface();
+                }
+                DragMode::SelectLasso => {
+                    let pts = std::mem::take(&mut st.lasso_pts);
+                    st.doc.select_lasso(&pts);
+                }
+                DragMode::ResizeCanvas { orig_w, orig_h, .. } => {
+                    let preview = st.resize_preview.take();
+                    ws_rel.resize_badge.set_visible(false);
+                    if let Some((nw, nh)) = preview
+                        && (nw, nh) != (orig_w, orig_h)
+                    {
+                        let _ = st.doc.resize_document(nw, nh, false);
+                        st.invalidate_surface();
+                    }
+                }
+                DragMode::TextRect => {
+                    let start = st.start_doc;
+                    let end = widget_to_doc(&st, x, y);
+                    drop(st);
+                    ws_rel.begin_text_box(start, end);
+                    return;
+                }
+                DragMode::SelectRect => {
+                    // Single click without dragging deselects cleanly instead of creating a 1x1 box
+                    if st
+                        .doc
+                        .selection
+                        .as_ref()
+                        .is_some_and(|s| s.bounds.w <= 1 && s.bounds.h <= 1)
+                    {
+                        st.doc.selection = None;
+                    }
+                }
+                DragMode::MoveSelection { .. } => {}
+            }
+            drop(st);
+            ws_rel.sync_canvas_size();
+            ws_rel.drawing_area.queue_draw();
+            ws_rel.emit_change();
+        });
+
+        let ws_cancel = self.clone();
+        drag_ctrl.connect_cancel(move |_, _| {
+            let mut st = ws_cancel.state.borrow_mut();
+            let prev = st.drag;
+            st.drag = DragMode::None;
+            st.resize_preview = None;
+            st.lasso_pts.clear();
+            if matches!(prev, DragMode::Stroke { .. }) {
+                st.doc.end_stroke();
+            } else if matches!(prev, DragMode::Shape { .. }) {
+                st.doc.commit_shape_preview();
+                st.invalidate_surface();
+            }
+            drop(st);
+            ws_cancel.resize_badge.set_visible(false);
+            ws_cancel.sync_canvas_size();
+            ws_cancel.queue_overlay_redraw();
+        });
+
+        self.drawing_area.add_controller(drag_ctrl);
+
+        // Hover pointer motion (cursor shape, ruler crosshairs, statusbar coords)
+        let motion = gtk::EventControllerMotion::new();
+        let ws_move = self.clone();
+        motion.connect_motion(move |ctrl, x, y| {
+            let shift = ctrl
+                .current_event_state()
+                .contains(gdk::ModifierType::SHIFT_MASK);
+            ws_move.last_shift.set(shift);
+
+            if ws_move.state.borrow().drag != DragMode::None {
+                return;
+            }
+            ws_move.last_hover_widget.set((x, y));
+            ws_move.update_cursor(Some((x, y)));
+
+            let mut st = ws_move.state.borrow_mut();
+            let pt = widget_to_doc(&st, x, y);
+            st.pointer_doc = Some(pt);
+            drop(st);
+            ws_move.h_ruler.queue_draw();
+            ws_move.v_ruler.queue_draw();
             if let Some(cb) = ws_move.on_pointer.borrow().as_ref() {
                 cb(Some(pt));
             }
@@ -957,7 +1282,17 @@ impl CanvasWorkspace {
                     .find(|&l| l < current)
                     .unwrap_or(25)
             };
-            ws_scroll.set_zoom_percent(next);
+            let (doc_anchor, vp_anchor) = {
+                let (wx, wy) = ws_scroll.last_hover_widget.get();
+                let st = ws_scroll.state.borrow();
+                let doc_pt = ((wx - MARGIN) / st.zoom, (wy - MARGIN) / st.zoom);
+                let vp_x = (wx - ws_scroll.scroll.hadjustment().value())
+                    .clamp(0.0, ws_scroll.scroll.width().max(1) as f64);
+                let vp_y = (wy - ws_scroll.scroll.vadjustment().value())
+                    .clamp(0.0, ws_scroll.scroll.height().max(1) as f64);
+                (doc_pt, (vp_x, vp_y))
+            };
+            ws_scroll.set_zoom_at(next, doc_anchor, vp_anchor);
             glib::Propagation::Stop
         });
         self.scroll.add_controller(scroll_ctrl);
@@ -998,7 +1333,7 @@ fn resize_handle_at(st: &CanvasState, wx: f64, wy: f64) -> Option<(bool, bool)> 
         (MARGIN + st.doc.width() as f64 * st.zoom * 0.5, sh, (false, true)),
     ];
     for (hx, hy, axes) in handles {
-        if wx >= hx - 3.0 && wx <= hx + HANDLE_SIZE + 4.0 && wy >= hy - 3.0 && wy <= hy + HANDLE_SIZE + 4.0 {
+        if wx >= hx - 5.0 && wx <= hx + HANDLE_SIZE + 6.0 && wy >= hy - 5.0 && wy <= hy + HANDLE_SIZE + 6.0 {
             return Some(axes);
         }
     }

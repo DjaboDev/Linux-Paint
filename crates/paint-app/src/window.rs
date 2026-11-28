@@ -9,6 +9,7 @@ use paint_core::i18n::tr;
 use paint_core::{ImageBuffer, Rgba, Tool};
 
 use crate::canvas_widget::CanvasWorkspace;
+use crate::color_dialog::open_color_dialog;
 use crate::config::AppConfig;
 use crate::cutout_dialog::open_cutout_dialog;
 use crate::icons::glyph_texture;
@@ -35,6 +36,7 @@ pub struct PaintAppWindow {
     pub file_pop: gtk::Popover,
     pub recent_box: gtk::Box,
     header_icons: Vec<(gtk::Image, &'static str, u32)>,
+    last_draw_tool: Cell<Tool>,
 }
 
 impl PaintAppWindow {
@@ -68,9 +70,14 @@ impl PaintAppWindow {
 
         // File menu button
         let file_btn = gtk::MenuButton::new();
-        let file_inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        file_btn.set_has_frame(false);
+        let file_inner = gtk::Box::new(gtk::Orientation::Horizontal, 5);
         file_inner.append(&make_hicon(&mut header_icons, "document"));
         file_inner.append(&gtk::Label::new(Some(&tr("File"))));
+        let file_arrow = gtk::Image::from_icon_name("pan-down-symbolic");
+        file_arrow.set_pixel_size(12);
+        file_arrow.set_opacity(0.75);
+        file_inner.append(&file_arrow);
         file_btn.set_child(Some(&file_inner));
         let file_pop = gtk::Popover::new();
         let file_menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -116,6 +123,7 @@ impl PaintAppWindow {
 
         // Right hamburger menu button
         let menu_btn = gtk::MenuButton::new();
+        menu_btn.set_has_frame(false);
         menu_btn.set_icon_name("open-menu-symbolic");
         menu_btn.set_tooltip_text(Some(&tr("Main menu")));
         let main_pop = gtk::Popover::new();
@@ -138,6 +146,7 @@ impl PaintAppWindow {
 
         let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         status_bar.add_css_class("statusbar");
+        status_bar.set_vexpand(false);
         status_bar.set_visible(cfg.show_statusbar);
         let dim_lbl = gtk::Label::new(Some("354 × 408 px"));
         let pos_lbl = gtk::Label::new(Some(""));
@@ -346,6 +355,9 @@ impl PaintAppWindow {
                                 st.text_style.opaque_bg = opaque;
                             }
                             me.workspace.apply_text_widget_style();
+                            if me.workspace.state.borrow().active_text.is_some() {
+                                me.workspace.text_view.grab_focus();
+                            }
                         }
                     })
                 },
@@ -356,6 +368,9 @@ impl PaintAppWindow {
             cfg.antialias,
             cfg.theme,
         ));
+
+        // Sync initial font family with the ribbon's sans-serif default
+        workspace.state.borrow_mut().text_style.family = ribbon.default_font.clone();
 
         // Populate File popover menu
         let add_menu_btn = |container: &gtk::Box,
@@ -437,6 +452,7 @@ impl PaintAppWindow {
             file_pop: file_pop.clone(),
             recent_box,
             header_icons,
+            last_draw_tool: Cell::new(Tool::Brush),
         });
         *this_cell.borrow_mut() = Some(me.clone());
 
@@ -518,7 +534,14 @@ impl PaintAppWindow {
         }
         {
             let m = me.clone();
-            workspace.connect_pick(move |color, secondary| m.set_color(color, secondary));
+            workspace.connect_pick(move |color, secondary| {
+                m.set_color(color, secondary);
+                // Match MS Paint: return to previous drawing tool after picking a color
+                let prev = m.last_draw_tool.get();
+                if prev != Tool::Picker {
+                    m.set_tool(prev, false);
+                }
+            });
         }
 
         // Drag & Drop files onto window
@@ -647,6 +670,9 @@ impl PaintAppWindow {
             self.workspace.commit_text();
             self.workspace.state.borrow_mut().doc.commit_selection();
         }
+        if !matches!(tool, Tool::Picker | Tool::Magnifier) {
+            self.last_draw_tool.set(tool);
+        }
         self.workspace.state.borrow_mut().doc.tool = tool;
         self.workspace.update_cursor(None);
         self.workspace.redraw();
@@ -661,7 +687,7 @@ impl PaintAppWindow {
     }
 
     pub fn set_color(&self, color: Rgba, secondary: bool) {
-        {
+        let has_text = {
             let mut st = self.workspace.state.borrow_mut();
             if secondary {
                 st.doc.secondary = color;
@@ -671,10 +697,14 @@ impl PaintAppWindow {
                     at.color = color;
                 }
             }
-        }
+            st.active_text.is_some()
+        };
         self.workspace.apply_text_widget_style();
         self.workspace.redraw();
         self.sync_ui_state();
+        if has_text {
+            self.workspace.text_view.grab_focus();
+        }
     }
 
     pub fn handle_action(self: &Rc<Self>, action: &str) {
@@ -717,14 +747,45 @@ impl PaintAppWindow {
                 self.workspace.redraw();
                 self.sync_ui_state();
             }
-            "copy" => self.copy_to_clipboard(),
+            "copy" => {
+                if self.workspace.state.borrow().active_text.is_some() {
+                    if let Some(display) = gdk::Display::default() {
+                        self.workspace
+                            .text_view
+                            .buffer()
+                            .copy_clipboard(&display.clipboard());
+                    }
+                    return;
+                }
+                self.copy_to_clipboard();
+            }
             "cut" => {
+                if self.workspace.state.borrow().active_text.is_some() {
+                    if let Some(display) = gdk::Display::default() {
+                        self.workspace
+                            .text_view
+                            .buffer()
+                            .cut_clipboard(&display.clipboard(), true);
+                    }
+                    return;
+                }
                 self.copy_to_clipboard();
                 self.workspace.state.borrow_mut().doc.delete_selection();
                 self.workspace.redraw();
                 self.sync_ui_state();
             }
-            "paste" => self.paste_from_clipboard(),
+            "paste" => {
+                if self.workspace.state.borrow().active_text.is_some() {
+                    if let Some(display) = gdk::Display::default() {
+                        self.workspace
+                            .text_view
+                            .buffer()
+                            .paste_clipboard(&display.clipboard(), None, true);
+                    }
+                    return;
+                }
+                self.paste_from_clipboard();
+            }
             "paste_from" => self.paste_from_file_dialog(),
             "select_all" => {
                 self.workspace.commit_text();
@@ -845,15 +906,42 @@ impl PaintAppWindow {
         let key_ctrl = gtk::EventControllerKey::new();
         let me = self.clone();
         key_ctrl.connect_key_pressed(move |_, key, _, mods| {
-            // Do not hijack single-letter keys when typing inside TextView or SpinButton
-            if me.workspace.state.borrow().active_text.is_some()
-                && !mods.contains(gdk::ModifierType::CONTROL_MASK)
-            {
-                return glib::Propagation::Proceed;
-            }
             let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
             let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+
+            // When editing inside the canvas TextView, preserve standard text editing keys
+            // (typing, arrows, Delete, Backspace, Ctrl+A/C/X/V/Z/Y).
+            let typing_in_text = me.workspace.state.borrow().active_text.is_some()
+                && me.workspace.text_view.has_focus();
+            if typing_in_text {
+                if !ctrl {
+                    return glib::Propagation::Proceed;
+                }
+                if matches!(
+                    key,
+                    gdk::Key::a
+                        | gdk::Key::A
+                        | gdk::Key::c
+                        | gdk::Key::C
+                        | gdk::Key::x
+                        | gdk::Key::X
+                        | gdk::Key::v
+                        | gdk::Key::V
+                        | gdk::Key::z
+                        | gdk::Key::Z
+                        | gdk::Key::y
+                        | gdk::Key::Y
+                        | gdk::Key::Left
+                        | gdk::Key::Right
+                        | gdk::Key::Home
+                        | gdk::Key::End
+                        | gdk::Key::BackSpace
+                        | gdk::Key::Delete
+                ) {
+                    return glib::Propagation::Proceed;
+                }
+            }
 
             if key == gdk::Key::F11 {
                 if me.window.is_fullscreen() {
@@ -983,8 +1071,8 @@ impl PaintAppWindow {
                 return glib::Propagation::Proceed;
             }
 
-            // Unmodified / Shift shortcuts when canvas has focus
-            if !me.workspace.drawing_area.has_focus() {
+            // Unmodified / Shift shortcuts whenever focus is NOT inside a text-entry widget
+            if is_text_input_focused(&me.window) {
                 return glib::Propagation::Proceed;
             }
             match key {
@@ -1313,28 +1401,10 @@ impl PaintAppWindow {
                 st.doc.primary
             }
         };
-        let rgba = gdk::RGBA::new(
-            init.r as f32 / 255.0,
-            init.g as f32 / 255.0,
-            init.b as f32 / 255.0,
-            init.a as f32 / 255.0,
-        );
-        let dialog = gtk::ColorDialog::builder()
-            .title(tr("Edit colors"))
-            .with_alpha(true)
-            .build();
         let me = self.clone();
-        dialog.choose_rgba(Some(&self.window), Some(&rgba), gio::Cancellable::NONE, move |res| {
-            if let Ok(c) = res {
-                let picked = Rgba::new(
-                    (c.red() * 255.0).round().clamp(0.0, 255.0) as u8,
-                    (c.green() * 255.0).round().clamp(0.0, 255.0) as u8,
-                    (c.blue() * 255.0).round().clamp(0.0, 255.0) as u8,
-                    (c.alpha() * 255.0).round().clamp(0.0, 255.0) as u8,
-                );
-                me.set_color(picked, secondary);
-                me.ribbon.add_custom_color(picked);
-            }
+        open_color_dialog(&self.window, init, move |picked| {
+            me.set_color(picked, secondary);
+            me.ribbon.add_custom_color(picked);
         });
     }
 
@@ -1602,10 +1672,121 @@ impl PaintAppWindow {
     }
 
     fn show_about_dialog(&self) {
-        let info = format!(
-            "Linux Paint {VERSION}\n\n{}\n\nGitHub: https://github.com/DjaboDev/Linux-Paint\nMIT License",
-            tr("Native Linux image editor built in Rust and GTK4, adapting automatically to your desktop environment.")
+        let dlg = gtk::Window::builder()
+            .title(tr("About Linux Paint"))
+            .transient_for(&self.window)
+            .modal(true)
+            .default_width(470)
+            .resizable(false)
+            .build();
+
+        let header = gtk::HeaderBar::new();
+        header.set_show_title_buttons(true);
+        header.set_title_widget(Some(&gtk::Label::new(Some(&tr("About Linux Paint")))));
+        dlg.set_titlebar(Some(&header));
+
+        let vbox = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        vbox.set_margin_top(22);
+        vbox.set_margin_bottom(20);
+        vbox.set_margin_start(24);
+        vbox.set_margin_end(24);
+
+        // Hero row: App icon + bold title + version badge + subtitle
+        let hero = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        hero.set_valign(gtk::Align::Center);
+
+        let icon_bytes = glib::Bytes::from_static(include_bytes!("../../../assets/linux-paint.png"));
+        if let Ok(tex) = gdk::Texture::from_bytes(&icon_bytes) {
+            let icon = gtk::Image::from_paintable(Some(&tex));
+            icon.set_pixel_size(72);
+            hero.append(&icon);
+        }
+
+        let title_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        title_col.set_valign(gtk::Align::Center);
+
+        let name_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        name_row.set_valign(gtk::Align::Center);
+        let name_lbl = gtk::Label::new(Some("Linux Paint"));
+        name_lbl.add_css_class("about-title");
+        name_lbl.set_xalign(0.0);
+        let ver_badge = gtk::Label::new(Some(&format!("v{VERSION}")));
+        ver_badge.add_css_class("about-badge");
+        ver_badge.set_valign(gtk::Align::Center);
+        name_row.append(&name_lbl);
+        name_row.append(&ver_badge);
+
+        let sub_lbl = gtk::Label::new(Some(&tr(
+            "Native Linux image editor built in Rust and GTK4, adapting automatically to your desktop environment.",
+        )));
+        sub_lbl.set_xalign(0.0);
+        sub_lbl.set_wrap(true);
+        sub_lbl.add_css_class("dim-label");
+
+        title_col.append(&name_row);
+        title_col.append(&sub_lbl);
+        hero.append(&title_col);
+        vbox.append(&hero);
+
+        // Info card
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        card.add_css_class("about-card");
+        let desc = gtk::Label::new(Some(&tr(
+            "Fast, lightweight and 100% local — native Wayland/X11, adaptive desktop themes, and local BiRefNet AI cutout.",
+        )));
+        desc.set_xalign(0.0);
+        desc.set_wrap(true);
+        let attr = gtk::Label::new(Some(&tr(
+            "Inspired by ClassicPaint • MIT License • Independent of Microsoft",
+        )));
+        attr.set_xalign(0.0);
+        attr.set_wrap(true);
+        attr.add_css_class("dim-label");
+        card.append(&desc);
+        card.append(&attr);
+        vbox.append(&card);
+
+        // Footer: GitHub link + Close button
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let gh_link = gtk::LinkButton::with_label(
+            "https://github.com/DjaboDev/Linux-Paint",
+            &tr("Open on GitHub"),
         );
-        self.show_alert(&tr("About Linux Paint"), &info);
+        let sp = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        sp.set_hexpand(true);
+        let close_btn = gtk::Button::with_label(&tr("Close"));
+        close_btn.add_css_class("suggested-action");
+        let d = dlg.clone();
+        close_btn.connect_clicked(move |_| d.close());
+        footer.append(&gh_link);
+        footer.append(&sp);
+        footer.append(&close_btn);
+        vbox.append(&footer);
+
+        // Escape closes dialog
+        let key = gtk::EventControllerKey::new();
+        let d_esc = dlg.clone();
+        key.connect_key_pressed(move |_, k, _, _| {
+            if k == gdk::Key::Escape {
+                d_esc.close();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        dlg.add_controller(key);
+
+        dlg.set_child(Some(&vbox));
+        dlg.present();
     }
+}
+
+fn is_text_input_focused(window: &gtk::ApplicationWindow) -> bool {
+    let Some(w) = gtk::prelude::RootExt::focus(window) else {
+        return false;
+    };
+    w.is::<gtk::TextView>()
+        || w.is::<gtk::Entry>()
+        || w.is::<gtk::Text>()
+        || w.is::<gtk::SpinButton>()
+        || w.is::<gtk::Editable>()
 }

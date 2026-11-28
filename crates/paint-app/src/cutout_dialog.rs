@@ -612,20 +612,24 @@ where
 
     // Mouse interaction on preview canvas (left = magic/keep/erase, middle = pan, wheel = zoom)
     {
-        let click = gtk::GestureClick::new();
-        click.set_button(0);
+        let drag = gtk::GestureDrag::new();
+        drag.set_button(0);
+        let drag_start = Rc::new(std::cell::Cell::new((0.0f64, 0.0f64)));
 
         let st_p = state.clone();
         let sj_p = start_job.clone();
         let view_p = view.clone();
         let undo_p = undo_btn.clone();
-        click.connect_pressed(move |g, _, x, y| {
+        let start_b = drag_start.clone();
+        drag.connect_drag_begin(move |g, x, y| {
             let btn = g.current_button();
-            if btn == 2 {
-                st_p.borrow_mut().pan_anchor = Some((x, y));
+            if btn != 1 && btn != 2 {
                 return;
             }
-            if btn != 1 {
+            g.set_state(gtk::EventSequenceState::Claimed);
+            start_b.set((x, y));
+            if btn == 2 {
+                st_p.borrow_mut().pan_anchor = Some((x, y));
                 return;
             }
             let (busy, show_orig, mode, pt, rgba, tol, contig) = {
@@ -680,35 +684,20 @@ where
             }
         });
 
-        let st_r = state.clone();
-        let view_r = view.clone();
-        click.connect_released(move |g, _, _, _| {
-            let btn = g.current_button();
-            if btn == 2 {
-                st_r.borrow_mut().pan_anchor = None;
-                return;
-            }
-            let mut st = st_r.borrow_mut();
-            if st.last_stroke_pt.take().is_some() {
-                // Full high-quality refresh (including halo removal) when stroke ends
-                st.refresh(false);
-                drop(st);
-                view_r.queue_draw();
-            }
-        });
-        view.add_controller(click);
-
-        let motion = gtk::EventControllerMotion::new();
-        let st_m = state.clone();
-        let view_m = view.clone();
-        motion.connect_motion(move |_, x, y| {
-            let mut st = st_m.borrow_mut();
+        let st_u = state.clone();
+        let view_u = view.clone();
+        let start_u = drag_start.clone();
+        drag.connect_drag_update(move |_, ox, oy| {
+            let (sx, sy) = start_u.get();
+            let x = sx + ox;
+            let y = sy + oy;
+            let mut st = st_u.borrow_mut();
             if let Some((ax, ay)) = st.pan_anchor {
                 st.pan.0 += x - ax;
                 st.pan.1 += y - ay;
                 st.pan_anchor = Some((x, y));
                 drop(st);
-                view_m.queue_draw();
+                view_u.queue_draw();
                 return;
             }
             st.cursor_pos = Some((x, y));
@@ -732,6 +721,37 @@ where
                 st.last_stroke_pt = Some(point);
                 st.refresh(true);
             }
+            drop(st);
+            view_u.queue_draw();
+        });
+
+        let st_r = state.clone();
+        let view_r = view.clone();
+        drag.connect_drag_end(move |g, _, _| {
+            let btn = g.current_button();
+            if btn == 2 {
+                st_r.borrow_mut().pan_anchor = None;
+                return;
+            }
+            let mut st = st_r.borrow_mut();
+            if st.last_stroke_pt.take().is_some() {
+                // Full high-quality refresh (including halo removal) when stroke ends
+                st.refresh(false);
+                drop(st);
+                view_r.queue_draw();
+            }
+        });
+        view.add_controller(drag);
+
+        let motion = gtk::EventControllerMotion::new();
+        let st_m = state.clone();
+        let view_m = view.clone();
+        motion.connect_motion(move |_, x, y| {
+            let mut st = st_m.borrow_mut();
+            if st.pan_anchor.is_some() || st.last_stroke_pt.is_some() {
+                return;
+            }
+            st.cursor_pos = Some((x, y));
             drop(st);
             view_m.queue_draw();
         });

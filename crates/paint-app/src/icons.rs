@@ -165,6 +165,27 @@ pub fn swatch_texture(color: Rgba, width: u32, height: u32) -> gdk::MemoryTextur
     )
 }
 
+/// Renders an unused custom palette slot as a subtle neutral tile (distinct from the Transparent swatch).
+pub fn empty_swatch_texture(width: u32, height: u32) -> gdk::MemoryTexture {
+    let w = width.max(1) as usize;
+    let h = height.max(1) as usize;
+    let mut data = vec![0u8; w * h * 4];
+    for px in data.chunks_exact_mut(4) {
+        px[0] = 128;
+        px[1] = 128;
+        px[2] = 128;
+        px[3] = 28;
+    }
+    let bytes = glib::Bytes::from_owned(data);
+    gdk::MemoryTexture::new(
+        width as i32,
+        height as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &bytes,
+        w * 4,
+    )
+}
+
 /// Renders a brush/eraser circular or square cursor texture with crisp high-contrast double ring.
 pub fn tool_cursor_texture(size: u32, square: bool) -> gdk::MemoryTexture {
     let s = size.clamp(6, 128);

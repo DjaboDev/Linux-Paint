@@ -858,4 +858,80 @@ mod tests {
 
         assert!(ImageBuffer::new_filled(8000, 8000, Rgba::WHITE).is_err());
     }
+
+    #[test]
+    fn oval_speech_and_cloud_have_clean_hollow_interiors_without_fill() {
+        for kind in [ShapeKind::OvalSpeech, ShapeKind::Cloud] {
+            let mut hollow = prepare(Tool::Shape(kind), 3, 100);
+            hollow.shape_fill = false;
+            hollow.update_shape_preview(kind, (20, 20), (160, 140), false, false);
+            hollow.commit_shape_preview();
+            // Interior center of the bubble body must remain transparent (no crossing lines)
+            assert_eq!(
+                hollow.image.get_pixel(90, 62).a,
+                0,
+                "shape {:?} drew stray lines through hollow interior",
+                kind
+            );
+
+            let mut filled = prepare(Tool::Shape(kind), 3, 100);
+            filled.shape_fill = true;
+            filled.update_shape_preview(kind, (20, 20), (160, 140), false, false);
+            filled.commit_shape_preview();
+            assert_eq!(
+                filled.image.get_pixel(90, 62),
+                filled.secondary,
+                "shape {:?} interior was not filled with secondary color",
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn curve_renders_cleanly_in_both_directions() {
+        let mut ltr = prepare(Tool::Shape(ShapeKind::Curve), 4, 100);
+        ltr.update_shape_preview(ShapeKind::Curve, (30, 90), (150, 90), false, false);
+        ltr.commit_shape_preview();
+
+        let mut rtl = prepare(Tool::Shape(ShapeKind::Curve), 4, 100);
+        rtl.update_shape_preview(ShapeKind::Curve, (150, 90), (30, 90), false, false);
+        rtl.commit_shape_preview();
+
+        let ltr_count = ltr.image.data().chunks_exact(4).filter(|p| p[3] > 0).count();
+        let rtl_count = rtl.image.data().chunks_exact(4).filter(|p| p[3] > 0).count();
+        assert!(ltr_count > 100);
+        assert!(rtl_count > 100);
+        assert!((ltr_count as isize - rtl_count as isize).abs() < 40);
+    }
+
+    #[test]
+    fn paste_expands_canvas_and_delete_clears_to_secondary_and_eraser_modes_work() {
+        let mut doc = Document::new_blank(30, 30, Rgba::WHITE);
+        doc.secondary = Rgba::rgb(250, 220, 100);
+
+        // Paste larger 50x40 image expands canvas automatically and creates floating selection
+        let pasted = ImageBuffer::blank(50, 40, Rgba::rgb(40, 120, 210));
+        doc.paste_image(pasted).unwrap();
+        assert_eq!((doc.width(), doc.height()), (50, 40));
+        assert!(doc.has_selection());
+        doc.commit_selection();
+        assert_eq!(doc.image.get_pixel(45, 35), Rgba::rgb(40, 120, 210));
+
+        // Delete selection fills region with secondary color
+        doc.select_rect(Rect::new(5, 5, 10, 10));
+        assert!(doc.delete_selection());
+        assert_eq!(doc.image.get_pixel(8, 8), doc.secondary);
+
+        // Eraser left-click paints secondary; right-click erases to real alpha 0
+        doc.tool = Tool::Eraser;
+        doc.set_width(6);
+        doc.set_hardness(100);
+        doc.begin_stroke((30, 20), false);
+        doc.end_stroke();
+        assert_eq!(doc.image.get_pixel(30, 20), doc.secondary);
+
+        doc.begin_stroke((30, 20), true);
+        doc.end_stroke();
+        assert_eq!(doc.image.get_pixel(30, 20).a, 0);
+    }
 }

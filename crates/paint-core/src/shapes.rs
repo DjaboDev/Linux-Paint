@@ -166,7 +166,7 @@ fn build_shape_path(
     let bt = t + h;
     let cx = l + w * 0.5;
     let cy = t + h * 0.5;
-    let mut fill_rule = FillRule::EvenOdd;
+    let fill_rule = FillRule::EvenOdd;
 
     match kind {
         ShapeKind::Line => {
@@ -174,12 +174,14 @@ fn build_shape_path(
             pb.line_to(b.0 as f32, b.1 as f32);
         }
         ShapeKind::Curve => {
+            let dx = (b.0 - a.0) as f32;
+            let dy = (b.1 - a.1) as f32;
             pb.move_to(a.0 as f32, a.1 as f32);
             pb.cubic_to(
-                a.0 as f32 + w * 0.3,
-                a.1 as f32 - h * 0.7,
-                b.0 as f32 - w * 0.3,
-                b.1 as f32 + h * 0.7,
+                a.0 as f32 + dx * 0.3,
+                a.1 as f32 - dy.abs().max(24.0) * 0.65,
+                b.0 as f32 - dx * 0.3,
+                b.1 as f32 + dy.abs().max(24.0) * 0.65,
                 b.0 as f32,
                 b.1 as f32,
             );
@@ -314,43 +316,93 @@ fn build_shape_path(
             pb.close();
         }
         ShapeKind::OvalSpeech => {
-            fill_rule = FillRule::Winding;
-            let bh = h * 0.75;
-            if let Some(body) = tiny_skia::Rect::from_xywh(l, t, w.max(0.5), bh.max(0.5)) {
-                pb.push_oval(body);
+            // Single continuous closed oval callout contour with integrated bottom-left tail
+            // (no internal overlapping lines cutting through the bubble).
+            let bh = (h * 0.76).max(1.0);
+            let rx = (w * 0.5).max(0.5);
+            let ry = (bh * 0.5).max(0.5);
+            let ocx = l + rx;
+            let ocy = t + ry;
+            let steps = 48usize;
+            // Trace clockwise from tail exit (~132°) around the top/right back to tail entry (~112°)
+            let start_deg = 132.0f32.to_radians();
+            let end_deg = (360.0 + 112.0f32).to_radians();
+            pb.move_to(ocx + rx * start_deg.cos(), ocy + ry * start_deg.sin());
+            for i in 1..=steps {
+                let ang = start_deg + (end_deg - start_deg) * (i as f32 / steps as f32);
+                pb.line_to(ocx + rx * ang.cos(), ocy + ry * ang.sin());
             }
-            push_polygon(
-                &mut pb,
-                &[
-                    (l + w * 0.25, t + h * 0.6),
-                    (l + w * 0.2, bt),
-                    (l + w * 0.5, t + h * 0.68),
-                ],
-            );
+            pb.line_to(l + w * 0.18, bt);
+            pb.close();
         }
         ShapeKind::Cloud => {
-            fill_rule = FillRule::Winding;
-            let bh = h * 0.75;
+            // Clean continuous scalloped cloud contour + two small thought bubbles (no internal circles!)
+            let bh = (h * 0.72).max(1.0);
             let bcx = l + w * 0.5;
-            let bcy = t + bh * 0.5;
-            for i in 0..10 {
-                let angle = (i as f32) * TAU / 10.0;
-                let ox = bcx + angle.cos() * w * 0.32 - w * 0.2;
-                let oy = bcy + angle.sin() * bh * 0.32 - bh * 0.24;
-                if let Some(oval) =
-                    tiny_skia::Rect::from_xywh(ox, oy, (w * 0.4).max(0.5), (bh * 0.48).max(0.5))
-                {
-                    pb.push_oval(oval);
+            let bcy = t + bh * 0.52;
+            let lobes: [(f32, f32, f32); 8] = [
+                (0.0, 0.25, 1.0),
+                (0.125, 0.22, 1.0),
+                (0.25, 0.24, 1.0),
+                (0.375, 0.22, 1.0),
+                (0.5, 0.25, 1.0),
+                (0.625, 0.22, 1.0),
+                (0.75, 0.24, 1.0),
+                (0.875, 0.22, 1.0),
+            ];
+            let n = lobes.len();
+            let mut started = false;
+            for i in 0..n {
+                let a0 = (i as f32) * TAU / (n as f32);
+                let a1 = ((i + 1) as f32) * TAU / (n as f32);
+                let am = (a0 + a1) * 0.5;
+                let rx_in = w * 0.36;
+                let ry_in = bh * 0.36;
+                let rx_out = w * (0.48 + (lobes[i].1 - 0.22) * 0.8);
+                let ry_out = bh * (0.48 + (lobes[i].1 - 0.22) * 0.8);
+                let p0 = (bcx + a0.cos() * rx_in, bcy + a0.sin() * ry_in);
+                let pm = (bcx + am.cos() * rx_out, bcy + am.sin() * ry_out);
+                let p1 = (bcx + a1.cos() * rx_in, bcy + a1.sin() * ry_in);
+                let c1 = (
+                    p0.0 * 0.35 + pm.0 * 0.65 + (am - a0).cos() * 0.0,
+                    p0.1 * 0.35 + pm.1 * 0.65,
+                );
+                let c2 = (p1.0 * 0.35 + pm.0 * 0.65, p1.1 * 0.35 + pm.1 * 0.65);
+                if !started {
+                    pb.move_to(p0.0, p0.1);
+                    started = true;
                 }
+                pb.cubic_to(
+                    bcx + (a0 + (a1 - a0) * 0.25).cos() * rx_out * 1.06,
+                    bcy + (a0 + (a1 - a0) * 0.25).sin() * ry_out * 1.06,
+                    bcx + (a0 + (a1 - a0) * 0.75).cos() * rx_out * 1.06,
+                    bcy + (a0 + (a1 - a0) * 0.75).sin() * ry_out * 1.06,
+                    p1.0,
+                    p1.1,
+                );
+                let _ = (c1, c2);
             }
-            push_polygon(
-                &mut pb,
-                &[
-                    (l + w * 0.25, t + h * 0.6),
-                    (l + w * 0.2, bt),
-                    (l + w * 0.5, t + h * 0.68),
-                ],
-            );
+            pb.close();
+
+            // Two classic thought-callout trailing dots
+            let d1 = (w.min(bh) * 0.14).max(2.0);
+            let d2 = (w.min(bh) * 0.08).max(1.5);
+            if let Some(o1) = tiny_skia::Rect::from_xywh(
+                l + w * 0.26 - d1 * 0.5,
+                t + h * 0.78 - d1 * 0.5,
+                d1,
+                d1,
+            ) {
+                pb.push_oval(o1);
+            }
+            if let Some(o2) = tiny_skia::Rect::from_xywh(
+                l + w * 0.16 - d2 * 0.5,
+                t + h * 0.92 - d2 * 0.5,
+                d2,
+                d2,
+            ) {
+                pb.push_oval(o2);
+            }
         }
     }
 
