@@ -1,9 +1,9 @@
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_4, TAU};
 
 use crate::color::Rgba;
 use crate::image_buf::ImageBuffer;
 use crate::selection::Rect;
-use crate::tools::{BrushStyle, EraserShape, Tool};
+use crate::tools::{BrushStyle, EraserShape, MediaTexture, Tool};
 
 /// Simple fast deterministic PRNG (Xorshift64*) for airbrush spray.
 #[derive(Debug, Clone)]
@@ -11,7 +11,11 @@ pub struct SprayRng(u64);
 
 impl SprayRng {
     pub fn new(seed: u64) -> Self {
-        Self(if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed })
+        Self(if seed == 0 {
+            0x9e37_79b9_7f4a_7c15
+        } else {
+            seed
+        })
     }
 
     #[inline]
@@ -26,8 +30,76 @@ impl SprayRng {
     }
 }
 
-/// Generates a brush stamp mask (coverage in 0..=255) matching the exact falloff
-/// semantics of Linux Paint v0.4.1 (including 4x4 subpixel integration for width < 3).
+/// Deterministic 2D hash in `[0.0, 1.0]` used for procedural paper, wax, and bristle textures.
+#[inline]
+fn hash2d(x: i32, y: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263);
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    h ^= h >> 16;
+    (h & 0x00ff_ffff) as f32 / 16_777_215.0
+}
+
+/// Smooth value noise in `[0.0, 1.0]` for natural artistic media textures.
+#[inline]
+fn value_noise(x: f32, y: f32) -> f32 {
+    let x0 = x.floor() as i32;
+    let y0 = y.floor() as i32;
+    let fx = x - x0 as f32;
+    let fy = y - y0 as f32;
+    let u = fx * fx * (3.0 - 2.0 * fx);
+    let v = fy * fy * (3.0 - 2.0 * fy);
+    let n00 = hash2d(x0, y0);
+    let n10 = hash2d(x0 + 1, y0);
+    let n01 = hash2d(x0, y0 + 1);
+    let n11 = hash2d(x0 + 1, y0 + 1);
+    let nx0 = n00 + (n10 - n00) * u;
+    let nx1 = n01 + (n11 - n01) * u;
+    nx0 + (nx1 - nx0) * v
+}
+
+/// Evaluates an artistic media texture multiplier in `[0.0, 1.0]` at canvas pixel `(px, py)`.
+/// Shared by artistic brushes and textured shape outlines/fills for consistent MS Paint media look.
+#[inline]
+pub fn media_texture_factor(texture: MediaTexture, px: i32, py: i32) -> f32 {
+    let x = px as f32;
+    let y = py as f32;
+    match texture {
+        MediaTexture::Crayon => {
+            // Coarse porous wax grain letting paper peek through
+            let coarse = value_noise(x * 0.35, y * 0.35);
+            let fine = hash2d(px, py);
+            let grain = coarse * 0.65 + fine * 0.35;
+            if grain < 0.30 {
+                0.0
+            } else {
+                ((grain - 0.30) / 0.55).clamp(0.0, 1.0)
+            }
+        }
+        MediaTexture::NaturalPencil => {
+            // Subtle high-frequency graphite grain on textured drawing paper
+            let paper = value_noise(x * 0.55, y * 0.55);
+            let tooth = hash2d(px, py);
+            let g = paper * 0.5 + tooth * 0.5;
+            (0.28 + g * 0.72).clamp(0.0, 1.0)
+        }
+        MediaTexture::Oil => {
+            // Bristle streaks along a slight diagonal with thick paint coverage
+            let bristle = value_noise(x * 0.18 + y * 0.18, x * 0.75 - y * 0.75);
+            (0.58 + bristle * 0.42).clamp(0.0, 1.0)
+        }
+        MediaTexture::Marker => {
+            // Even translucent felt-tip ink
+            0.62
+        }
+        MediaTexture::Watercolor => {
+            // Soft cloudy pigment variation
+            let wash = value_noise(x * 0.12, y * 0.12) * 0.6 + value_noise(x * 0.35, y * 0.35) * 0.4;
+            (0.32 + wash * 0.34).clamp(0.0, 1.0)
+        }
+    }
+}
+
+/// Generates a brush stamp mask (coverage in `0..=255`).
 pub struct BrushStamp {
     pub size: usize,
     pub alpha: Vec<u8>,
@@ -91,7 +163,50 @@ impl BrushStamp {
                     };
                     ((radius - d) / denom).clamp(0.0, 1.0)
                 };
-                alpha[y * size + x] = (coverage * max_alpha as f32).round().clamp(0.0, 255.0) as u8;
+                alpha[y * size + x] =
+                    (coverage * max_alpha as f32).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Self { size, alpha }
+    }
+
+    /// Generates an angled elliptical/chisel nib stamp for Calligraphy 1/2 and Marker.
+    pub fn generate_angled_nib(
+        width: u32,
+        hardness: u8,
+        angle_rad: f32,
+        aspect: f32,
+        chisel: bool,
+        max_alpha: u8,
+    ) -> Self {
+        let size = (width.max(3) + 4) as usize;
+        let rx = (width.max(1) as f32 * 0.5).max(1.0);
+        let ry = (rx / aspect.max(1.0)).max(0.8);
+        let center = (size as f32 - 1.0) / 2.0;
+        let cos_a = angle_rad.cos();
+        let sin_a = angle_rad.sin();
+        let soft = (1.0 - hardness.min(100) as f32 / 100.0).max(0.02);
+        let mut alpha = vec![0u8; size * size];
+
+        for y in 0..size {
+            let py = y as f32 - center;
+            for x in 0..size {
+                let px = x as f32 - center;
+                let lx = px * cos_a + py * sin_a;
+                let ly = -px * sin_a + py * cos_a;
+                let nx = lx / rx;
+                let ny = ly / ry;
+                let d = if chisel {
+                    nx.abs().max(ny.abs())
+                } else {
+                    nx.hypot(ny)
+                };
+                let cov = if hardness >= 100 {
+                    if d <= 1.0 { 1.0 } else { 0.0 }
+                } else {
+                    ((1.0 - d) / soft).clamp(0.0, 1.0)
+                };
+                alpha[y * size + x] = (cov * max_alpha as f32).round().clamp(0.0, 255.0) as u8;
             }
         }
         Self { size, alpha }
@@ -108,6 +223,9 @@ pub struct StrokeParams {
     pub right_button: bool,
     pub width: u32,
     pub hardness: u8,
+    pub opacity: u8,
+    /// Cumulative stroke distance in pixels (used for Oil brush paint depletion).
+    pub stroke_distance: f32,
 }
 
 /// Draws a stroke segment from `a` to `b` onto `image` and returns the dirty bounding rect.
@@ -120,6 +238,8 @@ pub fn draw_stroke(
 ) -> Option<Rect> {
     let width = params.width.clamp(1, 200);
     let hardness = params.hardness.min(100);
+    let opacity = params.opacity.clamp(1, 100);
+    let opacity_scale = opacity as f32 / 100.0;
 
     let (color, erase_transparent) = match params.tool {
         Tool::Eraser => {
@@ -140,24 +260,124 @@ pub fn draw_stroke(
     };
 
     if params.tool == Tool::Brush && params.brush_style == BrushStyle::Airbrush {
-        return draw_airbrush(image, a, b, color, erase_transparent, width, hardness, rng);
+        return draw_airbrush(
+            image,
+            a,
+            b,
+            color,
+            erase_transparent,
+            width,
+            hardness,
+            opacity_scale,
+            rng,
+        );
     }
 
-    let square = match params.tool {
-        Tool::Pencil => true,
-        Tool::Eraser => params.eraser_shape == EraserShape::Square,
-        Tool::Brush => params.brush_style == BrushStyle::Square,
-        _ => false,
-    };
+    let base_alpha = if erase_transparent { 255 } else { color.a };
+    let max_alpha = ((base_alpha as f32) * opacity_scale).round().clamp(0.0, 255.0) as u8;
 
-    let max_alpha = if erase_transparent { 255 } else { color.a };
-    let stamp = BrushStamp::generate(width, hardness, square, max_alpha);
+    let (stamp, texture_opt, spacing_mult, watercolor_wet_edge, oil_deplete) = match params.tool {
+        Tool::Pencil => (
+            BrushStamp::generate(width, hardness, true, max_alpha),
+            None,
+            0.20f32,
+            false,
+            false,
+        ),
+        Tool::Eraser => (
+            BrushStamp::generate(width, hardness, params.eraser_shape == EraserShape::Square, max_alpha),
+            None,
+            0.20,
+            false,
+            false,
+        ),
+        Tool::Brush => match params.brush_style {
+            BrushStyle::Round => (
+                BrushStamp::generate(width, hardness, false, max_alpha),
+                None,
+                0.20,
+                false,
+                false,
+            ),
+            BrushStyle::Square => (
+                BrushStamp::generate(width, hardness, true, max_alpha),
+                None,
+                0.20,
+                false,
+                false,
+            ),
+            BrushStyle::Calligraphy1 => (
+                BrushStamp::generate_angled_nib(width, hardness, -FRAC_PI_4, 3.6, false, max_alpha),
+                None,
+                0.15,
+                false,
+                false,
+            ),
+            BrushStyle::Calligraphy2 => (
+                BrushStamp::generate_angled_nib(width, hardness, FRAC_PI_4, 3.6, false, max_alpha),
+                None,
+                0.15,
+                false,
+                false,
+            ),
+            BrushStyle::Marker => (
+                BrushStamp::generate_angled_nib(
+                    width.max(3),
+                    hardness.min(85),
+                    -FRAC_PI_4 * 0.5,
+                    2.0,
+                    true,
+                    max_alpha,
+                ),
+                Some(MediaTexture::Marker),
+                0.22,
+                false,
+                false,
+            ),
+            BrushStyle::NaturalPencil => (
+                BrushStamp::generate(width, hardness.min(75), false, max_alpha),
+                Some(MediaTexture::NaturalPencil),
+                0.25,
+                false,
+                false,
+            ),
+            BrushStyle::Crayon => (
+                BrushStamp::generate(width.max(2), hardness.min(85), false, max_alpha),
+                Some(MediaTexture::Crayon),
+                0.30,
+                false,
+                false,
+            ),
+            BrushStyle::Oil => (
+                BrushStamp::generate(width.max(3), hardness.min(80), false, max_alpha),
+                Some(MediaTexture::Oil),
+                0.25,
+                false,
+                true,
+            ),
+            BrushStyle::Watercolor => (
+                BrushStamp::generate(width.max(4), hardness.min(60), false, max_alpha),
+                Some(MediaTexture::Watercolor),
+                0.32,
+                true,
+                false,
+            ),
+            BrushStyle::Airbrush => unreachable!(),
+        },
+        _ => (
+            BrushStamp::generate(width, hardness, false, max_alpha),
+            None,
+            0.20,
+            false,
+            false,
+        ),
+    };
 
     let dx = (b.0 - a.0) as f32;
     let dy = (b.1 - a.1) as f32;
     let length = dx.hypot(dy);
-    let step_spacing = if hardness < 100 {
-        (width as f32 * 0.2).max(1.0)
+    let step_spacing = if hardness < 100 || texture_opt.is_some() {
+        (width as f32 * spacing_mult).max(1.0)
     } else {
         1.0
     };
@@ -169,17 +389,52 @@ pub fn draw_stroke(
 
     let half = stamp.size as f32 / 2.0;
     let pad = (stamp.size as i32) / 2 + 2;
-    let dirty = Rect::from_points(a.0.min(b.0) - pad, a.1.min(b.1) - pad, a.0.max(b.0) + pad, a.1.max(b.1) + pad)
-        .intersect(image.rect());
+    let dirty = Rect::from_points(
+        a.0.min(b.0) - pad,
+        a.1.min(b.1) - pad,
+        a.0.max(b.0) + pad,
+        a.1.max(b.1) + pad,
+    )
+    .intersect(image.rect());
 
-    let replace_source = !erase_transparent && params.tool == Tool::Eraser && color.a < 255 && hardness == 100;
+    let replace_source = !erase_transparent
+        && params.tool == Tool::Eraser
+        && color.a < 255
+        && hardness == 100
+        && opacity == 100;
+
+    // For translucent brushes (Marker / Watercolor) cap per-step deposit so dragging smoothly
+    // doesn't immediately saturate to 100% opaque in a single pass.
+    let step_alpha_damp = if matches!(
+        (params.tool, params.brush_style),
+        (Tool::Brush, BrushStyle::Marker)
+    ) {
+        0.35f32
+    } else if watercolor_wet_edge {
+        0.26f32
+    } else {
+        1.0f32
+    };
 
     for i in 0..=steps {
-        let t = if steps == 0 { 0.0 } else { i as f32 / steps as f32 };
+        let t = if steps == 0 {
+            0.0
+        } else {
+            i as f32 / steps as f32
+        };
         let cx = a.0 as f32 + dx * t;
         let cy = a.1 as f32 + dy * t;
         let ox = (cx - half + 0.5).floor() as i32;
         let oy = (cy - half + 0.5).floor() as i32;
+
+        // Oil brush gently depletes paint along a long stroke (minimum 28% retention)
+        let oil_factor = if oil_deplete {
+            let dist = params.stroke_distance + length * t;
+            let span = (width as f32 * 28.0).max(180.0);
+            (1.0 - (dist / span) * 0.72).clamp(0.28, 1.0)
+        } else {
+            1.0
+        };
 
         for sy in 0..stamp.size {
             let py = oy + sy as i32;
@@ -188,16 +443,34 @@ pub fn draw_stroke(
             }
             let row_off = sy * stamp.size;
             for sx in 0..stamp.size {
-                let a_val = stamp.alpha[row_off + sx];
-                if a_val == 0 {
+                let raw_a = stamp.alpha[row_off + sx];
+                if raw_a == 0 {
                     continue;
                 }
                 let px = ox + sx as i32;
                 if px < 0 || px >= image.width() as i32 {
                     continue;
                 }
+                let mut a_f = raw_a as f32 * step_alpha_damp * oil_factor;
+                if let Some(tex) = texture_opt {
+                    a_f *= media_texture_factor(tex, px, py);
+                }
+                if watercolor_wet_edge {
+                    // Slight pigment pooling near outer rim of watercolor dab
+                    let rx = (sx as f32 - (stamp.size as f32 - 1.0) * 0.5) / half.max(1.0);
+                    let ry = (sy as f32 - (stamp.size as f32 - 1.0) * 0.5) / half.max(1.0);
+                    let r = rx.hypot(ry);
+                    if r > 0.65 && r < 0.96 {
+                        a_f *= 1.32;
+                    }
+                }
+                let a_val = a_f.round().clamp(0.0, 255.0) as u8;
+                if a_val == 0 {
+                    continue;
+                }
+
                 if erase_transparent {
-                    if hardness == 100 {
+                    if hardness == 100 && opacity == 100 && texture_opt.is_none() {
                         image.set_pixel(px as u32, py as u32, Rgba::TRANSPARENT);
                     } else {
                         image.erase_pixel_dest_out(px, py, a_val);
@@ -223,6 +496,7 @@ fn draw_airbrush(
     erase_transparent: bool,
     width: u32,
     hardness: u8,
+    opacity_scale: f32,
     rng: &mut SprayRng,
 ) -> Option<Rect> {
     let radius = (width * 2).max(3) as f32;
@@ -247,18 +521,27 @@ fn draw_airbrush(
             let px = (cx + angle.cos() * r).round() as i32;
             let py = (cy + angle.sin() * r).round() as i32;
             if erase_transparent {
-                let ea = (255.0 * coverage).round().clamp(0.0, 255.0) as u8;
+                let ea = (255.0 * coverage * opacity_scale)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
                 image.erase_pixel_dest_out(px, py, ea);
             } else {
-                let da = (color.a as f32 * coverage).round().clamp(0.0, 255.0) as u8;
+                let da = (color.a as f32 * coverage * opacity_scale)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
                 image.blend_pixel_over(px, py, Rgba::new(color.r, color.g, color.b, da));
             }
         }
     }
 
     let pad = radius.ceil() as i32 + 2;
-    Rect::from_points(a.0.min(b.0) - pad, a.1.min(b.1) - pad, a.0.max(b.0) + pad, a.1.max(b.1) + pad)
-        .intersect(image.rect())
+    Rect::from_points(
+        a.0.min(b.0) - pad,
+        a.1.min(b.1) - pad,
+        a.0.max(b.0) + pad,
+        a.1.max(b.1) + pad,
+    )
+    .intersect(image.rect())
 }
 
 /// Separable Gaussian blur on premultiplied RGBA to soften shapes without dark halos.
@@ -271,7 +554,6 @@ pub fn feather_premultiplied(image: &ImageBuffer, sigma: f32) -> ImageBuffer {
     let radius = (sigma * 3.0).ceil().max(1.0) as usize;
     let kernel = gaussian_kernel_1d(sigma, radius);
 
-    // Convert to premultiplied f32
     let mut buf = vec![0.0f32; w * h * 4];
     for (src, dst) in image.data().chunks_exact(4).zip(buf.chunks_exact_mut(4)) {
         let a = src[3] as f32 / 255.0;
@@ -281,7 +563,6 @@ pub fn feather_premultiplied(image: &ImageBuffer, sigma: f32) -> ImageBuffer {
         dst[3] = a;
     }
 
-    // Horizontal pass (zero border, matching cv2.BORDER_CONSTANT)
     let mut temp = vec![0.0f32; w * h * 4];
     for y in 0..h {
         let row = y * w;
@@ -302,7 +583,6 @@ pub fn feather_premultiplied(image: &ImageBuffer, sigma: f32) -> ImageBuffer {
         }
     }
 
-    // Vertical pass + unpremultiply back to straight RGBA8
     let mut out = vec![0u8; w * h * 4];
     for y in 0..h {
         for x in 0..w {

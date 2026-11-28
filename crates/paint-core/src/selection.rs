@@ -1,7 +1,7 @@
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 use crate::color::Rgba;
-use crate::image_buf::ImageBuffer;
+use crate::image_buf::{ImageBuffer, ImageError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
@@ -282,6 +282,77 @@ impl Selection {
         self.bounds = Rect::new(cx - nw / 2, cy - nh / 2, nw, nh);
         self.mask = new_mask;
         self.floating = Some(rotated);
+    }
+
+    /// Scales the floating selection (and its optional mask) to `new_w x new_h`.
+    pub fn resize_to(&mut self, new_w: u32, new_h: u32) -> Result<(), ImageError> {
+        let nw = new_w.max(1);
+        let nh = new_h.max(1);
+        if let Some(flt) = &self.floating {
+            let scaled = flt.resize_scaled(nw, nh)?;
+            self.floating = Some(scaled);
+        }
+        if let Some(old_mask) = &self.mask {
+            let ow = self.bounds.w.max(1) as usize;
+            let oh = self.bounds.h.max(1) as usize;
+            let mut new_mask = vec![0u8; (nw as usize) * (nh as usize)];
+            for y in 0..(nh as usize) {
+                let sy = ((y as f32 + 0.5) * oh as f32 / nh as f32)
+                    .floor()
+                    .clamp(0.0, (oh - 1) as f32) as usize;
+                for x in 0..(nw as usize) {
+                    let sx = ((x as f32 + 0.5) * ow as f32 / nw as f32)
+                        .floor()
+                        .clamp(0.0, (ow - 1) as f32) as usize;
+                    new_mask[y * nw as usize + x] = old_mask[sy * ow + sx];
+                }
+            }
+            self.mask = Some(new_mask);
+        }
+        self.bounds.w = nw as i32;
+        self.bounds.h = nh as i32;
+        Ok(())
+    }
+
+    /// Skews the floating selection (and its optional mask) keeping it centered.
+    pub fn skew(&mut self, horiz_deg: f32, vert_deg: f32) -> Result<(), ImageError> {
+        if horiz_deg.abs() < 0.01 && vert_deg.abs() < 0.01 {
+            return Ok(());
+        }
+        let Some(flt) = self.floating.take() else {
+            return Ok(());
+        };
+        let skewed = flt.skew(horiz_deg, vert_deg, Rgba::TRANSPARENT)?;
+        let new_mask = if let Some(mask) = &self.mask {
+            let ow = self.bounds.w.max(1) as u32;
+            let oh = self.bounds.h.max(1) as u32;
+            let mut mdata = Vec::with_capacity((ow as usize) * (oh as usize) * 4);
+            for &v in mask {
+                mdata.extend_from_slice(&[255, 255, 255, v]);
+            }
+            if let Ok(mbuf) = ImageBuffer::from_rgba(ow, oh, mdata)
+                && let Ok(sm) = mbuf.skew(horiz_deg, vert_deg, Rgba::TRANSPARENT)
+            {
+                Some(
+                    sm.data()
+                        .chunks_exact(4)
+                        .map(|p| if p[3] >= 128 { 255 } else { 0 })
+                        .collect(),
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let cx = self.bounds.x + self.bounds.w / 2;
+        let cy = self.bounds.y + self.bounds.h / 2;
+        let nw = skewed.width() as i32;
+        let nh = skewed.height() as i32;
+        self.bounds = Rect::new(cx - nw / 2, cy - nh / 2, nw, nh);
+        self.mask = new_mask;
+        self.floating = Some(skewed);
+        Ok(())
     }
 
     pub fn invert_rgb(&mut self) {

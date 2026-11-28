@@ -4,15 +4,16 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Linux Paint</name>
-  <summary>Native Rust + GTK4 image editor with local background removal</summary>
+  <summary>Native Rust + GTK4 image editor with layers, artistic brushes, and local ONNX AI tools</summary>
   <description>
-    <p>Linux Paint combines the familiarity of classic Paint with a compact adaptive ribbon, native desktop integration across GNOME, KDE Plasma, Hyprland, Sway, XFCE and other Linux environments, and fast local background removal.</p>
+    <p>Linux Paint combines the familiarity of modern Paint with multi-layer OpenRaster (.ora) support, 10 artistic brushes, 24 editable shapes, native desktop integration across GNOME, KDE Plasma, Hyprland, Sway, XFCE and other Linux environments, and 100% local ONNX AI tools (Background Removal, Object Select, and Smart Erase).</p>
   </description>
   <launchable type="desktop-id">io.github.DjaboDev.LinuxPaint.desktop</launchable>
   <url type="homepage">https://github.com/DjaboDev/Linux-Paint</url>
   <provides><binary>linux-paint</binary></provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.0" date="2026-11-28"/>
     <release version="0.5.0" date="2026-11-27"/>
     <release version="0.4.1" date="2026-10-14"/>
     <release version="0.4.0" date="2026-10-14"/>

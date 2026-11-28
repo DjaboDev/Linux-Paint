@@ -1,26 +1,39 @@
 use crate::image_buf::ImageBuffer;
+use crate::layers::Layer;
 use crate::selection::Rect;
 
 pub const DEFAULT_HISTORY_BUDGET: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub enum HistoryEntry {
-    /// Compact patch storing only the pixels before a local edit.
-    Patch { rect: Rect, before: ImageBuffer },
-    /// Full image snapshot used when canvas dimensions change or for whole-image operations.
-    Full(ImageBuffer),
+    /// Compact dirty-rect patch on a single layer (fast & memory-efficient for strokes/shapes/text).
+    LayerPatch {
+        layer_idx: usize,
+        rect: Rect,
+        before: ImageBuffer,
+    },
+    /// Full single-layer snapshot (used for flood fill or selection lift on one layer).
+    LayerFull {
+        layer_idx: usize,
+        before: ImageBuffer,
+    },
+    /// Full document layer-stack snapshot (used for layer add/delete/reorder/merge/flatten & canvas transforms).
+    DocumentSnapshot {
+        layers: Vec<Layer>,
+        active_layer: usize,
+    },
 }
 
 impl HistoryEntry {
     pub fn byte_len(&self) -> usize {
         match self {
-            Self::Patch { before, .. } => before.byte_len(),
-            Self::Full(img) => img.byte_len(),
+            Self::LayerPatch { before, .. } | Self::LayerFull { before, .. } => before.byte_len(),
+            Self::DocumentSnapshot { layers, .. } => layers.iter().map(Layer::byte_len).sum(),
         }
     }
 }
 
-/// Memory-bounded Undo/Redo stack supporting both compact dirty-rect patches and full snapshots.
+/// Memory-bounded Undo/Redo stack supporting compact single-layer patches and multi-layer snapshots.
 #[derive(Debug, Clone)]
 pub struct History {
     undo_stack: Vec<HistoryEntry>,
@@ -63,12 +76,23 @@ impl History {
         self.undo_stack.len()
     }
 
-    pub fn push_full(&mut self, image: ImageBuffer) {
-        self.push_entry(HistoryEntry::Full(image));
+    pub fn push_layer_patch(&mut self, layer_idx: usize, rect: Rect, before: ImageBuffer) {
+        self.push_entry(HistoryEntry::LayerPatch {
+            layer_idx,
+            rect,
+            before,
+        });
     }
 
-    pub fn push_patch(&mut self, rect: Rect, before: ImageBuffer) {
-        self.push_entry(HistoryEntry::Patch { rect, before });
+    pub fn push_layer_full(&mut self, layer_idx: usize, before: ImageBuffer) {
+        self.push_entry(HistoryEntry::LayerFull { layer_idx, before });
+    }
+
+    pub fn push_document(&mut self, layers: Vec<Layer>, active_layer: usize) {
+        self.push_entry(HistoryEntry::DocumentSnapshot {
+            layers,
+            active_layer,
+        });
     }
 
     fn push_entry(&mut self, entry: HistoryEntry) {
@@ -81,58 +105,89 @@ impl History {
         self.redo_stack.clear();
     }
 
-    pub fn undo(&mut self, current: &mut ImageBuffer) -> bool {
+    pub fn undo(&mut self, layers: &mut Vec<Layer>, active_layer: &mut usize) -> bool {
         let Some(entry) = self.undo_stack.pop() else {
             return false;
         };
         self.total_undo_bytes = self.total_undo_bytes.saturating_sub(entry.byte_len());
-        match entry {
-            HistoryEntry::Full(prev) => {
-                let redo = std::mem::replace(current, prev);
-                self.redo_stack.push(HistoryEntry::Full(redo));
-            }
-            HistoryEntry::Patch { rect, before } => {
-                if let Ok(after_patch) = current.crop(rect) {
-                    current.copy_from(&before, rect.x, rect.y);
-                    self.redo_stack.push(HistoryEntry::Patch {
-                        rect,
-                        before: after_patch,
-                    });
-                } else {
-                    let redo = std::mem::replace(current, before);
-                    self.redo_stack.push(HistoryEntry::Full(redo));
-                }
-            }
-        }
+        let redo_entry = apply_entry(entry, layers, active_layer);
+        self.redo_stack.push(redo_entry);
         true
     }
 
-    pub fn redo(&mut self, current: &mut ImageBuffer) -> bool {
+    pub fn redo(&mut self, layers: &mut Vec<Layer>, active_layer: &mut usize) -> bool {
         let Some(entry) = self.redo_stack.pop() else {
             return false;
         };
-        match entry {
-            HistoryEntry::Full(next) => {
-                let undo = std::mem::replace(current, next);
-                self.total_undo_bytes += undo.byte_len();
-                self.undo_stack.push(HistoryEntry::Full(undo));
+        let undo_entry = apply_entry(entry, layers, active_layer);
+        self.total_undo_bytes += undo_entry.byte_len();
+        self.undo_stack.push(undo_entry);
+        true
+    }
+}
+
+fn apply_entry(
+    entry: HistoryEntry,
+    layers: &mut Vec<Layer>,
+    active_layer: &mut usize,
+) -> HistoryEntry {
+    match entry {
+        HistoryEntry::DocumentSnapshot {
+            layers: prev_layers,
+            active_layer: prev_active,
+        } => {
+            let old_layers = std::mem::replace(layers, prev_layers);
+            let old_active = std::mem::replace(active_layer, prev_active);
+            if *active_layer >= layers.len() {
+                *active_layer = layers.len().saturating_sub(1);
             }
-            HistoryEntry::Patch { rect, before: next } => {
-                if let Ok(prev_patch) = current.crop(rect) {
-                    current.copy_from(&next, rect.x, rect.y);
-                    let undo_entry = HistoryEntry::Patch {
-                        rect,
-                        before: prev_patch,
-                    };
-                    self.total_undo_bytes += undo_entry.byte_len();
-                    self.undo_stack.push(undo_entry);
-                } else {
-                    let undo = std::mem::replace(current, next);
-                    self.total_undo_bytes += undo.byte_len();
-                    self.undo_stack.push(HistoryEntry::Full(undo));
+            HistoryEntry::DocumentSnapshot {
+                layers: old_layers,
+                active_layer: old_active,
+            }
+        }
+        HistoryEntry::LayerFull { layer_idx, before } => {
+            if let Some(layer) = layers.get_mut(layer_idx) {
+                let prev = std::mem::replace(&mut layer.image, before);
+                *active_layer = layer_idx;
+                HistoryEntry::LayerFull {
+                    layer_idx,
+                    before: prev,
+                }
+            } else {
+                HistoryEntry::DocumentSnapshot {
+                    layers: layers.clone(),
+                    active_layer: *active_layer,
                 }
             }
         }
-        true
+        HistoryEntry::LayerPatch {
+            layer_idx,
+            rect,
+            before,
+        } => {
+            if let Some(layer) = layers.get_mut(layer_idx) {
+                *active_layer = layer_idx;
+                if let Ok(after_patch) = layer.image.crop(rect) {
+                    layer.image.copy_from(&before, rect.x, rect.y);
+                    HistoryEntry::LayerPatch {
+                        layer_idx,
+                        rect,
+                        before: after_patch,
+                    }
+                } else {
+                    let prev = std::mem::replace(&mut layer.image, before);
+                    HistoryEntry::LayerFull {
+                        layer_idx,
+                        before: prev,
+                    }
+                }
+            } else {
+                HistoryEntry::DocumentSnapshot {
+                    layers: layers.clone(),
+                    active_layer: *active_layer,
+                }
+            }
+        }
     }
 }

@@ -12,6 +12,10 @@ pub enum ThemeMode {
     Light,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub width: i32,
@@ -24,6 +28,8 @@ pub struct AppConfig {
     pub show_grid: bool,
     pub show_statusbar: bool,
     pub antialias: bool,
+    #[serde(default = "default_true")]
+    pub center_canvas: bool,
 }
 
 impl Default for AppConfig {
@@ -39,6 +45,7 @@ impl Default for AppConfig {
             show_grid: false,
             show_statusbar: true,
             antialias: true,
+            center_canvas: true,
         }
     }
 }

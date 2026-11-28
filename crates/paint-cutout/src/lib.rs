@@ -8,8 +8,11 @@ pub mod ai;
 pub mod compose;
 pub mod grabcut;
 pub mod halo;
+pub mod inpaint;
 pub mod magic;
+pub mod models;
 pub mod morphology;
+pub mod object_select;
 
 use thiserror::Error;
 
@@ -36,13 +39,21 @@ pub enum CutoutError {
 pub use compose::{compose, ComposeOptions};
 pub use grabcut::grabcut_alpha;
 pub use halo::reduce_color_halo;
+pub use inpaint::{composite_inpainted_roi, compute_inpaint_roi, fast_diffusion_inpaint};
 pub use magic::{border_alpha, magic_region};
+pub use models::{
+    delete_group, format_bytes, group_disk_bytes, group_ready, model_exists, model_path,
+    models_dir, total_cache_bytes, ModelGroup, ModelId,
+};
 pub use morphology::{dilate_ellipse, erode_ellipse, gaussian_blur_u8, paint_mask_line};
+pub use object_select::{
+    fast_local_object_mask, postprocess_sam_logits, preprocess_for_mobilesam, SamPoint,
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paint_core::{ImageBuffer, Rgba};
+    use paint_core::{ImageBuffer, Rect, Rgba};
 
     fn sample_scene() -> ImageBuffer {
         let mut img = ImageBuffer::blank(160, 120, Rgba::WHITE);
@@ -278,6 +289,103 @@ mod tests {
             magic_region(&img, (-1, 4), 20, true),
             Err(CutoutError::OutOfBounds)
         ));
+    }
+
+    #[test]
+    fn mobilesam_preprocess_and_postprocess_preserve_geometry() {
+        let img = sample_scene(); // 160x120
+        let prep = preprocess_for_mobilesam(&img).unwrap();
+        assert_eq!(prep.orig_w, 160);
+        assert_eq!(prep.orig_h, 120);
+        assert_eq!(prep.scaled_w, 1024);
+        assert_eq!(prep.scaled_h, 768);
+        assert_eq!(prep.tensor.len(), 3 * 1024 * 1024);
+
+        // Build synthetic 256x256 logits where valid region is 256x192; mark center box positive
+        let mut logits = vec![-5.0f32; 256 * 256];
+        for y in 48..144 {
+            for x in 64..192 {
+                logits[y * 256 + x] = 5.0;
+            }
+        }
+        let mask = postprocess_sam_logits(
+            &logits,
+            256,
+            256,
+            prep.scaled_w,
+            prep.scaled_h,
+            prep.orig_w,
+            prep.orig_h,
+        )
+        .unwrap();
+        assert_eq!(mask.len(), 160 * 120);
+        assert_eq!(mask[60 * 160 + 80], 255);
+        assert_eq!(mask[2 * 160 + 2], 0);
+    }
+
+    #[test]
+    fn fast_local_object_select_isolates_clicked_subject() {
+        let img = sample_scene();
+        let mask = fast_local_object_mask(
+            &img,
+            &[
+                SamPoint {
+                    x: 60.0,
+                    y: 60.0,
+                    positive: true,
+                },
+                SamPoint {
+                    x: 5.0,
+                    y: 5.0,
+                    positive: false,
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(mask.len(), 160 * 120);
+        assert_eq!(mask[60 * 160 + 60], 255);
+        assert_eq!(mask[5 * 160 + 5], 0);
+    }
+
+    #[test]
+    fn inpaint_roi_and_diffusion_erase_object_and_preserve_unmasked_pixels() {
+        // Uniform blue background with a bright red square blemish in the middle
+        let bg = Rgba::rgb(40, 120, 210);
+        let mut img = ImageBuffer::blank(120, 100, bg);
+        let mut mask = vec![0u8; 120 * 100];
+        for y in 42..58 {
+            for x in 52..68 {
+                img.set_pixel(x, y, Rgba::rgb(240, 20, 20));
+                mask[y as usize * 120 + x as usize] = 255;
+            }
+        }
+        // Unmasked corner landmark must remain bit-for-bit identical
+        let landmark = Rgba::rgb(12, 234, 56);
+        img.set_pixel(3, 3, landmark);
+
+        let roi = compute_inpaint_roi(120, 100, &mask).unwrap();
+        assert_eq!(roi, Rect::new(0, 0, 120, 100));
+
+        let erased = fast_diffusion_inpaint(&img, &mask).unwrap();
+        assert_eq!(erased.get_pixel(3, 3), landmark);
+        let center = erased.get_pixel(60, 50);
+        assert!(
+            (center.r as i32 - bg.r as i32).abs() < 15
+                && (center.g as i32 - bg.g as i32).abs() < 15
+                && (center.b as i32 - bg.b as i32).abs() < 15,
+            "expected center to blend back to blue background, got {:?}",
+            center
+        );
+    }
+
+    #[test]
+    fn model_registry_paths_and_formatting_are_consistent() {
+        let p = model_path(ModelId::BiRefNet);
+        assert!(p.ends_with("birefnet-general-lite.onnx"));
+        assert_eq!(ModelGroup::ObjectSelect.models().len(), 2);
+        assert!(ModelGroup::SmartErase.approx_mb() > 150);
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2 * 1024 * 1024), "2.0 MB");
     }
 
     #[cfg(feature = "ai")]

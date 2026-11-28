@@ -399,12 +399,11 @@ where
         let original_chk = original_chk.clone();
         let view = view.clone();
         let dialog = dialog.clone();
-        Rc::new(
-            move |is_download: bool,
-                  work: Box<
-                dyn FnOnce(Box<dyn Fn(i32) + Send>, Arc<AtomicBool>) -> Result<JobOutcome, String>
-                    + Send,
-            >| {
+        type CutoutWorkFn = Box<
+            dyn FnOnce(Box<dyn Fn(i32) + Send>, Arc<AtomicBool>) -> Result<JobOutcome, String>
+                + Send,
+        >;
+        Rc::new(move |is_download: bool, work: CutoutWorkFn| {
                 if state.borrow().busy {
                     return;
                 }

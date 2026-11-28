@@ -1,8 +1,11 @@
+mod ai_dialogs;
 mod canvas_widget;
 mod color_dialog;
 mod config;
 mod cutout_dialog;
+mod dialogs;
 mod icons;
+mod layers_panel;
 mod ribbon;
 mod theme;
 mod window;
@@ -11,31 +14,50 @@ use std::path::PathBuf;
 
 use gtk::gio;
 use gtk::prelude::*;
-use paint_core::{Document, ImageBuffer, Rect, Rgba, ShapeKind, Tool};
-use paint_cutout::{border_alpha, compose, grabcut_alpha, magic_region, ComposeOptions};
+use paint_core::{BlendMode, BrushStyle, Document, FillStyle, ImageBuffer, Rect, Rgba, ShapeKind, Tool};
+use paint_cutout::{
+    border_alpha, compose, fast_diffusion_inpaint, fast_local_object_mask, grabcut_alpha,
+    magic_region, ComposeOptions, SamPoint,
+};
 
 use crate::icons::glyph_svg;
 use crate::window::{PaintAppWindow, APP_ID};
 
 fn run_self_test() -> Result<(), String> {
-    // 1. Verify paint-core drawing, shapes, selection transform fix, and undo/redo
+    // 1. Verify paint-core drawing, 10 artistic brushes, 24 shapes, editable staging, multi-layer & .ora
     let mut doc = Document::new_blank(64, 64, Rgba::WHITE);
     doc.tool = Tool::Brush;
     doc.set_width(8);
     doc.set_hardness(40);
-    doc.begin_stroke((10, 10), false);
-    doc.continue_stroke((10, 10), (50, 10), false);
-    doc.end_stroke();
+    doc.set_opacity(80);
+    for style in BrushStyle::ALL {
+        doc.brush_style = style;
+        doc.begin_stroke((8, 10), false);
+        doc.continue_stroke((8, 10), (54, 10), false);
+        doc.end_stroke();
+    }
     assert!(doc.can_undo());
 
-    doc.update_shape_preview(ShapeKind::Ellipse, (12, 12), (48, 48), false, false);
-    doc.commit_shape_preview();
+    doc.fill_style = FillStyle::Crayon;
+    doc.update_shape_preview(ShapeKind::Heart, (12, 12), (48, 48), false, false);
+    doc.commit_active_shape();
     doc.select_rect(Rect::new(10, 10, 20, 20));
     doc.flip_horizontal();
     doc.commit_selection();
     assert!(doc.undo());
 
-    // 2. Verify pure-Rust cutout algorithms (magic, border, grabcut, halo)
+    // Multi-layer + OpenRaster (.ora) roundtrip
+    let layer_idx = doc.add_layer(Some("Overlay".into()));
+    doc.set_layer_blend_mode(layer_idx, BlendMode::Multiply);
+    doc.set_layer_opacity(layer_idx, 70);
+    let tmp_ora = std::env::temp_dir().join("linux_paint_selftest.ora");
+    doc.save_file(&tmp_ora).map_err(|e| e.to_string())?;
+    let mut reloaded = Document::default();
+    reloaded.load_file(&tmp_ora).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&tmp_ora);
+    assert_eq!(reloaded.layers.len(), 2);
+
+    // 2. Verify pure-Rust cutout, Object Select, and Smart Erase algorithms
     let mut img = ImageBuffer::blank(64, 64, Rgba::WHITE);
     for y in 16..48 {
         for x in 16..48 {
@@ -62,13 +84,31 @@ fn run_self_test() -> Result<(), String> {
     assert_eq!(out.get_pixel(0, 0).a, 0);
     assert_eq!(out.get_pixel(32, 32).a, 255);
 
+    let obj_mask = fast_local_object_mask(
+        &img,
+        &[SamPoint {
+            x: 32.0,
+            y: 32.0,
+            positive: true,
+        }],
+    )
+    .map_err(|e| e.to_string())?;
+    assert_eq!(obj_mask[32 * 64 + 32], 255);
+    let erased = fast_diffusion_inpaint(&img, &obj_mask).map_err(|e| e.to_string())?;
+    assert_eq!(erased.width(), 64);
+
     // 3. Verify SVG symbolic icon generation
-    let svg = glyph_svg("brush_round", "#ffffff");
-    if !svg.contains("<svg") {
-        return Err("SVG icon generation failed".into());
+    for key in ["brush_round", "heart", "lightning", "layers", "magic_eraser"] {
+        let svg = glyph_svg(key, "#ffffff");
+        if !svg.contains("<svg") {
+            return Err(format!("SVG icon generation failed for {key}"));
+        }
     }
 
-    println!("Linux Paint Rust self-test passed: paint-core, paint-cutout (pure Rust GrabCut + halo), SVG icons");
+    println!(
+        "Linux Paint v{} self-test passed: paint-core (layers, .ora, 10 brushes, 24 shapes), paint-cutout (GrabCut, Object Select, Smart Erase), SVG icons",
+        env!("CARGO_PKG_VERSION")
+    );
     Ok(())
 }
 

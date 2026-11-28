@@ -159,3 +159,46 @@ pub fn paint_mask_line(
         }
     }
 }
+
+/// Paints a circular brush stroke onto a single `mask` buffer with `value` (`0` or `255`).
+pub fn paint_single_mask_line(
+    mask: &mut [u8],
+    w: usize,
+    h: usize,
+    start: (i32, i32),
+    end: (i32, i32),
+    brush_width: u32,
+    value: u8,
+) {
+    let radius = (brush_width.max(1) as f32) * 0.5;
+    let r_ceil = radius.ceil() as i32;
+    let r2 = if brush_width <= 1 { 0.25 } else { radius * radius };
+    let dx = (end.0 - start.0) as f32;
+    let dy = (end.1 - start.1) as f32;
+    let steps = dx.hypot(dy).ceil().max(1.0) as usize;
+
+    for i in 0..=steps {
+        let t = if start == end {
+            0.0
+        } else {
+            i as f32 / steps as f32
+        };
+        let cx = (start.0 as f32 + dx * t).round() as i32;
+        let cy = (start.1 as f32 + dy * t).round() as i32;
+
+        let y0 = (cy - r_ceil).max(0) as usize;
+        let y1 = (cy + r_ceil).min(h as i32 - 1).max(0) as usize;
+        let x0 = (cx - r_ceil).max(0) as usize;
+        let x1 = (cx + r_ceil).min(w as i32 - 1).max(0) as usize;
+        for y in y0..=y1 {
+            let oy = y as f32 - cy as f32;
+            let row = y * w;
+            for x in x0..=x1 {
+                let ox = x as f32 - cx as f32;
+                if ox * ox + oy * oy <= r2 {
+                    mask[row + x] = value;
+                }
+            }
+        }
+    }
+}

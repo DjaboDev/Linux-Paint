@@ -246,6 +246,28 @@ textview.paint-text-view > text {
     background-color: alpha(@theme_selected_bg_color, 0.24);
     font-weight: 600;
 }
+
+.layers-panel {
+    background-color: @theme_bg_color;
+    border-left: 1px solid alpha(currentColor, 0.14);
+}
+
+.layer-row {
+    border-radius: 6px;
+    padding: 2px 4px;
+    border: 1px solid alpha(currentColor, 0.08);
+    background-color: alpha(currentColor, 0.02);
+}
+
+.layer-row-active {
+    background-color: alpha(@theme_selected_bg_color, 0.22);
+    border-color: @theme_selected_bg_color;
+}
+
+.layer-thumb {
+    border-radius: 3px;
+    border: 1px solid alpha(currentColor, 0.22);
+}
 "#;
 
 pub fn install_css() {

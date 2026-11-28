@@ -1,119 +1,33 @@
-use std::fs::{self, File};
-use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
 use fast_image_resize::images::Image as FirImage;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
-use md5::{Digest, Md5};
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 use paint_core::ImageBuffer;
 
+use crate::models::{download_model_id, model_exists as registry_model_exists, model_path as registry_model_path, ModelId};
 use crate::CutoutError;
-
-pub const MODEL_URL: &str = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx";
-pub const MODEL_MD5: &str = "4fab47adc4ff364be1713e97b7e66334";
 
 static SESSION: Mutex<Option<(Environment, Session)>> = Mutex::new(None);
 
 /// Reuses the exact same cache path as Linux Paint 0.4.x so users never re-download the 220 MB model.
 pub fn model_path() -> PathBuf {
-    let cache_root = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".cache")
-        });
-    cache_root
-        .join("LinuxPaint")
-        .join("models")
-        .join("birefnet-general-lite.onnx")
+    registry_model_path(ModelId::BiRefNet)
 }
 
 pub fn model_exists() -> bool {
-    model_path().is_file()
+    registry_model_exists(ModelId::BiRefNet)
 }
 
 pub fn download_model<F>(progress: F, cancel: &AtomicBool) -> Result<PathBuf, CutoutError>
 where
     F: Fn(i32),
 {
-    let path = model_path();
-    if path.is_file() {
-        progress(100);
-        return Ok(path);
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let tmp_name = format!(
-        "{}.{}.download",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("model.onnx"),
-        std::process::id()
-    );
-    let tmp_path = path.with_file_name(tmp_name);
-
-    let result = (|| -> Result<PathBuf, CutoutError> {
-        let response = ureq::get(MODEL_URL)
-            .header("User-Agent", "LinuxPaint/0.5")
-            .call()
-            .map_err(|e| CutoutError::Runtime(e.to_string()))?;
-
-        let total: u64 = response
-            .headers()
-            .get("Content-Length")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-
-        let mut reader = response.into_body().into_reader();
-        let mut file = File::create(&tmp_path)?;
-        let mut hasher = Md5::new();
-        let mut buf = vec![0u8; 256 * 1024];
-        let mut count: u64 = 0;
-
-        loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(CutoutError::Cancelled);
-            }
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            file.write_all(&buf[..n])?;
-            hasher.update(&buf[..n]);
-            count += n as u64;
-            if total > 0 {
-                let pct = ((count as f64 * 100.0) / total as f64).round() as i32;
-                progress(pct.min(99));
-            } else {
-                progress(-1);
-            }
-        }
-        file.flush()?;
-        drop(file);
-
-        let digest = format!("{:x}", hasher.finalize());
-        if digest != MODEL_MD5 {
-            return Err(CutoutError::IntegrityMismatch);
-        }
-
-        fs::rename(&tmp_path, &path)?;
-        progress(100);
-        Ok(path)
-    })();
-
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp_path);
-    }
-    result
+    download_model_id(ModelId::BiRefNet, progress, cancel)
 }
 
 /// Runs local BiRefNet General Lite segmentation via ONNX Runtime.

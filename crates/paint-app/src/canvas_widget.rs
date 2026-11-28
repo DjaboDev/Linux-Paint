@@ -4,7 +4,10 @@ use std::rc::Rc;
 use cairo::{Context, Format, ImageSurface, SurfacePattern};
 use gtk::gdk;
 use gtk::prelude::*;
-use paint_core::{BrushStyle, Document, EraserShape, ImageBuffer, Rect, Rgba, SelectionMode, Tool, MAX_PIXELS};
+use paint_core::{
+    ActiveShape, BrushStyle, Document, EraserShape, ImageBuffer, Rect, Rgba, SelectionMode,
+    ShapeKind, Tool, MAX_PIXELS,
+};
 
 use crate::icons::tool_cursor_texture;
 use crate::theme::is_dark_theme;
@@ -12,6 +15,14 @@ use crate::theme::is_dark_theme;
 const MARGIN: f64 = 8.0;
 const HANDLE_SIZE: f64 = 7.0;
 const TEXT_GRIP_HEIGHT: i32 = 14;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
 
 #[derive(Debug, Clone)]
 pub struct TextStyle {
@@ -22,6 +33,7 @@ pub struct TextStyle {
     pub underline: bool,
     pub strikethrough: bool,
     pub opaque_bg: bool,
+    pub align: TextAlign,
 }
 
 impl Default for TextStyle {
@@ -34,6 +46,7 @@ impl Default for TextStyle {
             underline: false,
             strikethrough: false,
             opaque_bg: false,
+            align: TextAlign::Left,
         }
     }
 }
@@ -46,13 +59,30 @@ pub struct ActiveText {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelHandle {
+    Nw,
+    N,
+    Ne,
+    E,
+    Se,
+    S,
+    Sw,
+    W,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DragMode {
     None,
     Stroke { right: bool },
     Shape { right: bool },
+    CurveStep,
+    PolygonStep,
+    MoveShape,
+    ResizeShape { handle: SelHandle },
     SelectRect,
     SelectLasso,
     MoveSelection { orig_x: i32, orig_y: i32 },
+    ResizeSelection { handle: SelHandle },
     ResizeCanvas { horiz: bool, vert: bool, orig_w: u32, orig_h: u32 },
     TextRect,
 }
@@ -61,6 +91,7 @@ pub struct CanvasState {
     pub doc: Document,
     pub zoom: f64,
     pub show_grid: bool,
+    pub center_canvas: bool,
     pub pointer_doc: Option<(i32, i32)>,
     pub text_style: TextStyle,
     pub active_text: Option<ActiveText>,
@@ -70,16 +101,19 @@ pub struct CanvasState {
     end_doc: (i32, i32),
     lasso_pts: Vec<(f32, f32)>,
     resize_preview: Option<(u32, u32)>,
+    sel_resize_orig: Option<(Rect, ImageBuffer, Option<Vec<u8>>)>,
+    shape_edit_orig: Option<ActiveShape>,
     cached_surface: Option<ImageSurface>,
     surface_dirty: bool,
 }
 
 impl CanvasState {
-    pub fn new() -> Self {
+    pub fn new(center_canvas: bool) -> Self {
         Self {
             doc: Document::default(),
             zoom: 1.0,
             show_grid: false,
+            center_canvas,
             pointer_doc: None,
             text_style: TextStyle::default(),
             active_text: None,
@@ -89,6 +123,8 @@ impl CanvasState {
             end_doc: (0, 0),
             lasso_pts: Vec::new(),
             resize_preview: None,
+            sel_resize_orig: None,
+            shape_edit_orig: None,
             cached_surface: None,
             surface_dirty: true,
         }
@@ -109,6 +145,11 @@ impl CanvasState {
     }
 }
 
+type ChangeCbSlot = Rc<RefCell<Option<Box<dyn Fn()>>>>;
+type PointerCbSlot = Rc<RefCell<Option<Box<dyn Fn(Option<(i32, i32)>)>>>>;
+type ZoomCbSlot = Rc<RefCell<Option<Box<dyn Fn(i32)>>>>;
+type PickCbSlot = Rc<RefCell<Option<Box<dyn Fn(Rgba, bool)>>>>;
+
 /// Interactive canvas workspace with synchronized rulers, zoom-to-pointer, resize handles,
 /// and Pango/Cairo interactive text overlay.
 #[derive(Clone)]
@@ -124,22 +165,21 @@ pub struct CanvasWorkspace {
     pub text_view: gtk::TextView,
     text_css: gtk::CssProvider,
     pub state: Rc<RefCell<CanvasState>>,
-    on_change: Rc<RefCell<Option<Box<dyn Fn()>>>>,
-    on_pointer: Rc<RefCell<Option<Box<dyn Fn(Option<(i32, i32)>)>>>>,
-    on_zoom: Rc<RefCell<Option<Box<dyn Fn(i32)>>>>,
-    on_pick: Rc<RefCell<Option<Box<dyn Fn(Rgba, bool)>>>>,
+    on_change: ChangeCbSlot,
+    on_pointer: PointerCbSlot,
+    on_zoom: ZoomCbSlot,
+    on_pick: PickCbSlot,
     last_shift: Rc<Cell<bool>>,
     last_hover_widget: Rc<Cell<(f64, f64)>>,
 }
 
 impl CanvasWorkspace {
-    pub fn new(show_rulers: bool) -> Self {
-        let state = Rc::new(RefCell::new(CanvasState::new()));
-        let on_change: Rc<RefCell<Option<Box<dyn Fn()>>>> = Rc::new(RefCell::new(None));
-        let on_pointer: Rc<RefCell<Option<Box<dyn Fn(Option<(i32, i32)>)>>>> =
-            Rc::new(RefCell::new(None));
-        let on_zoom: Rc<RefCell<Option<Box<dyn Fn(i32)>>>> = Rc::new(RefCell::new(None));
-        let on_pick: Rc<RefCell<Option<Box<dyn Fn(Rgba, bool)>>>> = Rc::new(RefCell::new(None));
+    pub fn new(show_rulers: bool, center_canvas: bool) -> Self {
+        let state = Rc::new(RefCell::new(CanvasState::new(center_canvas)));
+        let on_change: ChangeCbSlot = Rc::new(RefCell::new(None));
+        let on_pointer: PointerCbSlot = Rc::new(RefCell::new(None));
+        let on_zoom: ZoomCbSlot = Rc::new(RefCell::new(None));
+        let on_pick: PickCbSlot = Rc::new(RefCell::new(None));
         let last_shift = Rc::new(Cell::new(false));
         let last_hover_widget = Rc::new(Cell::new((MARGIN, MARGIN)));
 
@@ -275,7 +315,26 @@ impl CanvasWorkspace {
         ws.setup_text_overlay_gestures(&canvas_overlay);
         ws.setup_events();
         ws.sync_canvas_size();
+        {
+            let ws_r = ws.clone();
+            ws.drawing_area.connect_resize(move |_, _, _| {
+                ws_r.update_text_overlay_geometry();
+                ws_r.h_ruler.queue_draw();
+                ws_r.v_ruler.queue_draw();
+            });
+        }
         ws
+    }
+
+    pub fn sheet_origin(&self) -> (f64, f64) {
+        let st = self.state.borrow();
+        sheet_origin_for(&st, self.drawing_area.width(), self.drawing_area.height())
+    }
+
+    pub fn set_center_canvas(&self, center: bool) {
+        self.state.borrow_mut().center_canvas = center;
+        self.update_text_overlay_geometry();
+        self.queue_overlay_redraw();
     }
 
     pub fn connect_change<F: Fn() + 'static>(&self, f: F) {
@@ -346,12 +405,14 @@ impl CanvasWorkspace {
     /// Zooms while keeping `doc_pt` anchored at `vp_pt` inside the scrolled viewport.
     pub fn set_zoom_at(&self, percent: i32, doc_pt: (f64, f64), vp_pt: (f64, f64)) {
         self.set_zoom_percent(percent);
-        let new_zoom = self.state.borrow().zoom;
-        let target_x = (MARGIN + doc_pt.0 * new_zoom - vp_pt.0).max(0.0);
-        let target_y = (MARGIN + doc_pt.1 * new_zoom - vp_pt.1).max(0.0);
-        let h_adj = self.scroll.hadjustment();
-        let v_adj = self.scroll.vadjustment();
+        let ws = self.clone();
         glib::idle_add_local_once(move || {
+            let (ox, oy) = ws.sheet_origin();
+            let new_zoom = ws.state.borrow().zoom;
+            let target_x = (ox + doc_pt.0 * new_zoom - vp_pt.0).max(0.0);
+            let target_y = (oy + doc_pt.1 * new_zoom - vp_pt.1).max(0.0);
+            let h_adj = ws.scroll.hadjustment();
+            let v_adj = ws.scroll.vadjustment();
             let max_x = (h_adj.upper() - h_adj.page_size()).max(0.0);
             let max_y = (v_adj.upper() - v_adj.page_size()).max(0.0);
             h_adj.set_value(target_x.clamp(0.0, max_x));
@@ -375,9 +436,23 @@ impl CanvasWorkspace {
     }
 
     pub fn update_cursor(&self, widget_pos: Option<(f64, f64)>) {
+        let origin = self.sheet_origin();
         let st = self.state.borrow();
         if let Some((wx, wy)) = widget_pos
-            && let Some((h, v)) = resize_handle_at(&st, wx, wy)
+            && let Some(sh) = selection_handle_at(&st, origin, wx, wy)
+                .or_else(|| active_shape_handle_at(&st, origin, wx, wy))
+        {
+            let name = match sh {
+                SelHandle::Nw | SelHandle::Se => "nwse-resize",
+                SelHandle::Ne | SelHandle::Sw => "nesw-resize",
+                SelHandle::E | SelHandle::W => "ew-resize",
+                SelHandle::N | SelHandle::S => "ns-resize",
+            };
+            self.drawing_area.set_cursor_from_name(Some(name));
+            return;
+        }
+        if let Some((wx, wy)) = widget_pos
+            && let Some((h, v)) = resize_handle_at(&st, origin, wx, wy)
         {
             let name = match (h, v) {
                 (true, true) => "nwse-resize",
@@ -388,11 +463,20 @@ impl CanvasWorkspace {
             return;
         }
 
-        if st.doc.tool == Tool::Select
-            && let Some((wx, wy)) = widget_pos
-        {
-            let (dx, dy) = widget_to_doc(&st, wx, wy);
-            if st.doc.selection.as_ref().is_some_and(|s| s.bounds.contains(dx, dy)) {
+        if let Some((wx, wy)) = widget_pos {
+            let (dx, dy) = widget_to_doc(&st, origin, wx, wy);
+            if st.doc.tool == Tool::Select
+                && st.doc.selection.as_ref().is_some_and(|s| s.bounds.contains(dx, dy))
+            {
+                self.drawing_area.set_cursor_from_name(Some("move"));
+                return;
+            }
+            if st
+                .doc
+                .active_shape
+                .as_ref()
+                .is_some_and(|s| s.is_editable_box() && s.bounds().contains(dx, dy))
+            {
                 self.drawing_area.set_cursor_from_name(Some("move"));
                 return;
             }
@@ -484,6 +568,11 @@ impl CanvasWorkspace {
             "textview.paint-text-view, textview.paint-text-view > text {{ font-family: \"{family}\"; font-size: {px_size}px; font-weight: {weight}; font-style: {fstyle}; color: {fg_hex}; caret-color: {fg_hex}; {bg_css} }}"
         );
         self.text_css.load_from_string(&css);
+        self.text_view.set_justification(match style.align {
+            TextAlign::Left => gtk::Justification::Left,
+            TextAlign::Center => gtk::Justification::Center,
+            TextAlign::Right => gtk::Justification::Right,
+        });
         self.apply_text_buffer_tags(&style);
     }
 
@@ -507,12 +596,13 @@ impl CanvasWorkspace {
     }
 
     pub fn update_text_overlay_geometry(&self) {
+        let (ox, oy) = self.sheet_origin();
         let st = self.state.borrow();
         let Some(at) = &st.active_text else {
             return;
         };
-        let x = (MARGIN + at.origin.0 as f64 * st.zoom).round().max(0.0) as i32;
-        let y = (MARGIN + at.origin.1 as f64 * st.zoom - TEXT_GRIP_HEIGHT as f64)
+        let x = (ox + at.origin.0 as f64 * st.zoom).round().max(0.0) as i32;
+        let y = (oy + at.origin.1 as f64 * st.zoom - TEXT_GRIP_HEIGHT as f64)
             .round()
             .max(0.0) as i32;
         let w = (at.size.0 as f64 * st.zoom).round().max(32.0) as i32;
@@ -545,14 +635,15 @@ impl CanvasWorkspace {
             let ws = self.clone();
             let ds = drag_state.clone();
             overlay_drag.connect_drag_begin(move |g, x, y| {
+                let (sox, soy) = ws.sheet_origin();
                 let st = ws.state.borrow();
                 let Some(at) = &st.active_text else {
                     ds.set(TextBoxDrag::None);
                     g.set_state(gtk::EventSequenceState::Denied);
                     return;
                 };
-                let fx = (MARGIN + at.origin.0 as f64 * st.zoom).round().max(0.0);
-                let fy = (MARGIN + at.origin.1 as f64 * st.zoom - TEXT_GRIP_HEIGHT as f64)
+                let fx = (sox + at.origin.0 as f64 * st.zoom).round().max(0.0);
+                let fy = (soy + at.origin.1 as f64 * st.zoom - TEXT_GRIP_HEIGHT as f64)
                     .round()
                     .max(0.0);
                 let fw = (at.size.0 as f64 * st.zoom).round().max(32.0);
@@ -700,20 +791,12 @@ impl CanvasWorkspace {
             (st.text_style.clone(), st.doc.secondary, st.doc.antialias)
         };
 
-        if let Some(rendered) = render_text_layer(&text, at.size, at.color, secondary, &style, antialias)
+        if let Some(rendered) =
+            render_text_layer(&text, at.size, at.color, secondary, &style, antialias)
         {
             let mut st = self.state.borrow_mut();
-            let rect = Rect::new(at.origin.0, at.origin.1, at.size.0, at.size.1);
-            if let Some(clipped) = rect.intersect(st.doc.image.rect())
-                && let Ok(patch) = st.doc.image.crop(clipped)
-            {
-                st.doc.history.push_patch(clipped, patch);
-            } else {
-                let full = st.doc.image.clone();
-                st.doc.history.push_full(full);
-            }
-            st.doc.image.blit_over(&rendered, at.origin.0, at.origin.1);
-            st.doc.dirty = true;
+            st.doc
+                .blit_onto_active_layer(&rendered, at.origin.0, at.origin.1);
             st.invalidate_surface();
         }
 
@@ -724,14 +807,15 @@ impl CanvasWorkspace {
 
     fn setup_drawing(&self) {
         let state = self.state.clone();
-        self.drawing_area.set_draw_func(move |area, cr, _w, _h| {
+        self.drawing_area.set_draw_func(move |area, cr, aw, ah| {
             let mut st = state.borrow_mut();
             let zoom = st.zoom;
             let iw = st.doc.width() as f64;
             let ih = st.doc.height() as f64;
+            let (ox, oy) = sheet_origin_for(&st, aw, ah);
 
             cr.save().ok();
-            cr.translate(MARGIN, MARGIN);
+            cr.translate(ox, oy);
 
             // Soft drop shadow around canvas sheet
             cr.set_source_rgba(0.0, 0.0, 0.0, 0.22);
@@ -796,6 +880,28 @@ impl CanvasWorkspace {
                 cr.set_dash(&[], 0.0);
             }
 
+            // Staged editable shape dashed bounding box (matches MS Paint editable shapes)
+            if let Some(shape) = &st.doc.active_shape
+                && shape.is_editable_box()
+            {
+                let b = shape.bounds();
+                let rx = b.x as f64;
+                let ry = b.y as f64;
+                let rw = b.w.max(1) as f64;
+                let rh = b.h.max(1) as f64;
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.9);
+                cr.set_line_width(1.4 / zoom);
+                cr.set_dash(&[], 0.0);
+                cr.rectangle(rx, ry, rw, rh);
+                let _ = cr.stroke();
+                cr.set_source_rgb(0.16, 0.48, 0.90);
+                cr.set_line_width(1.4 / zoom);
+                cr.set_dash(&[4.0 / zoom, 3.0 / zoom], 0.0);
+                cr.rectangle(rx, ry, rw, rh);
+                let _ = cr.stroke();
+                cr.set_dash(&[], 0.0);
+            }
+
             // Free-form lasso in progress
             if st.drag == DragMode::SelectLasso && st.lasso_pts.len() > 1 {
                 cr.set_source_rgb(0.20, 0.52, 0.89);
@@ -821,6 +927,61 @@ impl CanvasWorkspace {
             }
 
             cr.restore().ok();
+
+            // Selection OR staged-shape resize handles (8 crisp handles in widget space)
+            let box_bounds = st
+                .doc
+                .selection
+                .as_ref()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.bounds)
+                .or_else(|| {
+                    st.doc
+                        .active_shape
+                        .as_ref()
+                        .filter(|s| s.is_editable_box())
+                        .map(|s| s.bounds())
+                });
+            if let Some(bounds) = box_bounds {
+                let sx = bounds.x as f64 * zoom;
+                let sy = bounds.y as f64 * zoom;
+                let s_w = bounds.w as f64 * zoom;
+                let s_h = bounds.h as f64 * zoom;
+                let half = HANDLE_SIZE * 0.5;
+                for (hx, hy) in [
+                    (sx, sy),
+                    (sx + s_w * 0.5, sy),
+                    (sx + s_w, sy),
+                    (sx + s_w, sy + s_h * 0.5),
+                    (sx + s_w, sy + s_h),
+                    (sx + s_w * 0.5, sy + s_h),
+                    (sx, sy + s_h),
+                    (sx, sy + s_h * 0.5),
+                ] {
+                    cr.set_source_rgb(1.0, 1.0, 1.0);
+                    cr.rectangle(hx - half, hy - half, HANDLE_SIZE, HANDLE_SIZE);
+                    let _ = cr.fill_preserve();
+                    cr.set_source_rgb(0.16, 0.48, 0.90);
+                    cr.set_line_width(1.2);
+                    let _ = cr.stroke();
+                }
+            }
+
+            // Open polygon start-vertex snap ring so the user can clearly see where to close it
+            if let Some(shape) = &st.doc.active_shape
+                && shape.kind == ShapeKind::Polygon
+                && !shape.polygon_closed
+                && let Some(&(px0, py0)) = shape.polygon_pts.first()
+            {
+                let cx = px0 as f64 * zoom;
+                let cy = py0 as f64 * zoom;
+                cr.set_source_rgb(1.0, 1.0, 1.0);
+                cr.arc(cx, cy, 5.0, 0.0, std::f64::consts::TAU);
+                let _ = cr.fill_preserve();
+                cr.set_source_rgb(0.16, 0.48, 0.90);
+                cr.set_line_width(1.5);
+                let _ = cr.stroke();
+            }
 
             // Canvas resize handles (in widget coordinates so size stays crisp)
             let sw = iw * zoom;
@@ -871,17 +1032,43 @@ impl CanvasWorkspace {
         // Horizontal ruler
         let state_h = self.state.clone();
         let h_adj_c = h_adj.clone();
+        let da_h = self.drawing_area.clone();
         self.h_ruler.set_draw_func(move |area, cr, w, h| {
             let st = state_h.borrow();
-            draw_ruler(area, cr, w, h, false, st.zoom, MARGIN - h_adj_c.value(), st.pointer_doc);
+            let (ox, _) = sheet_origin_for(&st, da_h.width(), da_h.height());
+            draw_ruler(
+                area,
+                cr,
+                RulerLayout {
+                    w,
+                    h,
+                    vertical: false,
+                    zoom: st.zoom,
+                    origin: ox - h_adj_c.value(),
+                    pointer: st.pointer_doc,
+                },
+            );
         });
 
         // Vertical ruler
         let state_v = self.state.clone();
         let v_adj_c = v_adj.clone();
+        let da_v = self.drawing_area.clone();
         self.v_ruler.set_draw_func(move |area, cr, w, h| {
             let st = state_v.borrow();
-            draw_ruler(area, cr, w, h, true, st.zoom, MARGIN - v_adj_c.value(), st.pointer_doc);
+            let (_, oy) = sheet_origin_for(&st, da_v.width(), da_v.height());
+            draw_ruler(
+                area,
+                cr,
+                RulerLayout {
+                    w,
+                    h,
+                    vertical: true,
+                    zoom: st.zoom,
+                    origin: oy - v_adj_c.value(),
+                    pointer: st.pointer_doc,
+                },
+            );
         });
     }
 
@@ -919,11 +1106,53 @@ impl CanvasWorkspace {
                 }
             }
 
+            let origin = ws_press.sheet_origin();
             let mut st = ws_press.state.borrow_mut();
 
-            // Check canvas resize handles first
+            // 1. Check active selection resize handles first
             if !right
-                && let Some((horiz, vert)) = resize_handle_at(&st, x, y)
+                && let Some(handle) = selection_handle_at(&st, origin, x, y)
+            {
+                st.doc.lift_selection();
+                if let Some(sel) = &st.doc.selection
+                    && let Some(flt) = &sel.floating
+                {
+                    let orig_bounds = sel.bounds;
+                    st.sel_resize_orig = Some((orig_bounds, flt.clone(), sel.mask.clone()));
+                    st.drag = DragMode::ResizeSelection { handle };
+                    st.start_doc = widget_to_doc(&st, origin, x, y);
+                    st.invalidate_surface();
+                    drop(st);
+                    ws_press
+                        .resize_badge
+                        .set_text(&format!("{} × {} px", orig_bounds.w, orig_bounds.h));
+                    ws_press.resize_badge.set_visible(true);
+                    ws_press.queue_overlay_redraw();
+                    return;
+                }
+            }
+
+            // 1b. Check active staged shape resize handles
+            if !right
+                && let Some(handle) = active_shape_handle_at(&st, origin, x, y)
+                && let Some(shape) = st.doc.active_shape.clone()
+            {
+                let ob = shape.bounds();
+                st.shape_edit_orig = Some(shape);
+                st.drag = DragMode::ResizeShape { handle };
+                st.start_doc = widget_to_doc(&st, origin, x, y);
+                drop(st);
+                ws_press
+                    .resize_badge
+                    .set_text(&format!("{} × {} px", ob.w, ob.h));
+                ws_press.resize_badge.set_visible(true);
+                ws_press.queue_overlay_redraw();
+                return;
+            }
+
+            // 2. Check canvas resize handles
+            if !right
+                && let Some((horiz, vert)) = resize_handle_at(&st, origin, x, y)
             {
                 st.doc.commit_selection();
                 let orig_w = st.doc.width();
@@ -944,8 +1173,8 @@ impl CanvasWorkspace {
                 return;
             }
 
-            let pt = widget_to_doc(&st, x, y);
-            if !st.doc.image.in_bounds(pt.0, pt.1) {
+            let pt = widget_to_doc(&st, origin, x, y);
+            if !st.doc.in_bounds(pt.0, pt.1) {
                 return;
             }
             st.start_doc = pt;
@@ -986,7 +1215,7 @@ impl CanvasWorkspace {
                     }
                 }
                 Tool::Picker => {
-                    let picked = st.doc.image.get_pixel(pt.0 as u32, pt.1 as u32);
+                    let picked = st.doc.sample_composite_pixel(pt.0 as u32, pt.1 as u32);
                     drop(st);
                     if let Some(cb) = ws_press.on_pick.borrow().as_ref() {
                         cb(picked, right);
@@ -1021,9 +1250,50 @@ impl CanvasWorkspace {
                 }
                 Tool::Shape(kind) => {
                     st.doc.commit_selection();
-                    st.drag = DragMode::Shape { right };
-                    st.doc.update_shape_preview(kind, pt, pt, right, shift);
-                    st.invalidate_surface();
+                    // If clicking inside a staged editable shape box, drag to move it!
+                    if !right
+                        && st
+                            .doc
+                            .active_shape
+                            .as_ref()
+                            .is_some_and(|s| s.is_editable_box() && s.bounds().contains(pt.0, pt.1))
+                    {
+                        st.shape_edit_orig = st.doc.active_shape.clone();
+                        st.drag = DragMode::MoveShape;
+                    } else if kind == ShapeKind::Curve {
+                        let in_curve_steps = st
+                            .doc
+                            .active_shape
+                            .as_ref()
+                            .is_some_and(|s| s.kind == ShapeKind::Curve && s.curve_stage < 3);
+                        if !in_curve_steps {
+                            st.doc.commit_active_shape();
+                        }
+                        st.doc.curve_begin_or_step(pt, right, shift);
+                        st.drag = DragMode::CurveStep;
+                        st.invalidate_surface();
+                    } else if kind == ShapeKind::Polygon {
+                        let in_poly = st
+                            .doc
+                            .active_shape
+                            .as_ref()
+                            .is_some_and(|s| s.kind == ShapeKind::Polygon && !s.polygon_closed);
+                        if !in_poly {
+                            st.doc.commit_active_shape();
+                        }
+                        let closed = st.doc.polygon_begin_or_add(pt, right);
+                        st.drag = if closed {
+                            DragMode::None
+                        } else {
+                            DragMode::PolygonStep
+                        };
+                        st.invalidate_surface();
+                    } else {
+                        st.doc.commit_active_shape();
+                        st.drag = DragMode::Shape { right };
+                        st.doc.update_shape_preview(kind, pt, pt, right, shift);
+                        st.invalidate_surface();
+                    }
                 }
             }
             drop(st);
@@ -1042,14 +1312,62 @@ impl CanvasWorkspace {
                 .contains(gdk::ModifierType::SHIFT_MASK);
             ws_upd.last_shift.set(shift);
 
+            let origin = ws_upd.sheet_origin();
             let mut st = ws_upd.state.borrow_mut();
-            let pt = widget_to_doc(&st, x, y);
+            let pt = widget_to_doc(&st, origin, x, y);
             st.pointer_doc = Some(pt);
 
             match st.drag {
                 DragMode::None => {
                     drop(st);
                     return;
+                }
+                DragMode::ResizeSelection { handle } => {
+                    if let Some((orig_bounds, orig_flt, orig_mask)) = st.sel_resize_orig.clone() {
+                        let new_bounds = compute_resized_selection_bounds(
+                            orig_bounds,
+                            handle,
+                            pt,
+                            st.start_doc,
+                            shift,
+                        );
+                        let nw = new_bounds.w.max(1) as u32;
+                        let nh = new_bounds.h.max(1) as u32;
+                        if (nw as usize).saturating_mul(nh as usize) <= MAX_PIXELS
+                            && let Ok(scaled) = orig_flt.resize_scaled(nw, nh)
+                        {
+                            let new_mask = orig_mask.as_ref().map(|om| {
+                                let ow = orig_bounds.w.max(1) as usize;
+                                let oh = orig_bounds.h.max(1) as usize;
+                                let mut nm = vec![0u8; (nw as usize) * (nh as usize)];
+                                for my in 0..(nh as usize) {
+                                    let sy = ((my as f32 + 0.5) * oh as f32 / nh as f32)
+                                        .floor()
+                                        .clamp(0.0, (oh - 1) as f32)
+                                        as usize;
+                                    for mx in 0..(nw as usize) {
+                                        let sx = ((mx as f32 + 0.5) * ow as f32 / nw as f32)
+                                            .floor()
+                                            .clamp(0.0, (ow - 1) as f32)
+                                            as usize;
+                                        nm[my * nw as usize + mx] = om[sy * ow + sx];
+                                    }
+                                }
+                                nm
+                            });
+                            if let Some(sel) = &mut st.doc.selection {
+                                sel.bounds = new_bounds;
+                                sel.floating = Some(scaled);
+                                sel.mask = new_mask;
+                                st.doc.dirty = true;
+                                st.invalidate_surface();
+                            }
+                            ws_upd
+                                .resize_badge
+                                .set_text(&format!("{nw} × {nh} px"));
+                        }
+                    }
+                    st.last_doc = pt;
                 }
                 DragMode::ResizeCanvas {
                     horiz,
@@ -1058,12 +1376,12 @@ impl CanvasWorkspace {
                     orig_h,
                 } => {
                     let nw = if horiz {
-                        ((x - MARGIN) / st.zoom).round().max(1.0) as u32
+                        ((x - origin.0) / st.zoom).round().max(1.0) as u32
                     } else {
                         orig_w
                     };
                     let nh = if vert {
-                        ((y - MARGIN) / st.zoom).round().max(1.0) as u32
+                        ((y - origin.1) / st.zoom).round().max(1.0) as u32
                     } else {
                         orig_h
                     };
@@ -1107,10 +1425,52 @@ impl CanvasWorkspace {
                     }
                     st.last_doc = pt;
                 }
+                DragMode::CurveStep => {
+                    st.doc.curve_drag(pt, shift);
+                    st.invalidate_surface();
+                    st.last_doc = pt;
+                }
+                DragMode::PolygonStep => {
+                    st.doc.polygon_drag(pt);
+                    st.invalidate_surface();
+                    st.last_doc = pt;
+                }
+                DragMode::MoveShape => {
+                    let dx = pt.0 - st.start_doc.0;
+                    let dy = pt.1 - st.start_doc.1;
+                    if let Some(orig) = st.shape_edit_orig.clone() {
+                        let mut moved = orig;
+                        moved.translate(dx, dy);
+                        st.doc.active_shape = Some(moved);
+                        st.doc.refresh_active_shape();
+                        st.invalidate_surface();
+                    }
+                    st.last_doc = pt;
+                }
+                DragMode::ResizeShape { handle } => {
+                    if let Some(orig) = st.shape_edit_orig.clone() {
+                        let new_bounds = compute_resized_selection_bounds(
+                            orig.bounds(),
+                            handle,
+                            pt,
+                            st.start_doc,
+                            shift,
+                        );
+                        let mut resized = orig.clone();
+                        resized.resize_from(&orig, new_bounds);
+                        st.doc.active_shape = Some(resized);
+                        st.doc.refresh_active_shape();
+                        st.invalidate_surface();
+                        ws_upd
+                            .resize_badge
+                            .set_text(&format!("{} × {} px", new_bounds.w, new_bounds.h));
+                    }
+                    st.last_doc = pt;
+                }
                 DragMode::SelectRect => {
                     let start = st.start_doc;
                     let r = Rect::from_points(start.0, start.1, pt.0, pt.1);
-                    if let Some(clipped) = r.intersect(st.doc.image.rect()) {
+                    if let Some(clipped) = r.intersect(st.doc.rect()) {
                         st.doc.selection = Some(paint_core::Selection::rectangular(clipped));
                     }
                     st.last_doc = pt;
@@ -1159,8 +1519,32 @@ impl CanvasWorkspace {
                     st.doc.end_stroke();
                 }
                 DragMode::Shape { .. } => {
-                    st.doc.commit_shape_preview();
+                    // Keep the shape staged in `doc.active_shape` so the user can move, resize,
+                    // or restyle (color/width/outline/fill/opacity/hardness) live before committing!
+                    // Only discard if it was a zero-size stray click.
+                    let tiny = st
+                        .doc
+                        .active_shape
+                        .as_ref()
+                        .is_some_and(|s| s.start == s.end);
+                    if tiny {
+                        st.doc.cancel_active_shape();
+                    }
                     st.invalidate_surface();
+                }
+                DragMode::CurveStep => {
+                    st.doc.curve_release();
+                    st.invalidate_surface();
+                }
+                DragMode::PolygonStep => {
+                    st.invalidate_surface();
+                }
+                DragMode::MoveShape => {
+                    st.shape_edit_orig = None;
+                }
+                DragMode::ResizeShape { .. } => {
+                    st.shape_edit_orig = None;
+                    ws_rel.resize_badge.set_visible(false);
                 }
                 DragMode::SelectLasso => {
                     let pts = std::mem::take(&mut st.lasso_pts);
@@ -1177,11 +1561,16 @@ impl CanvasWorkspace {
                     }
                 }
                 DragMode::TextRect => {
+                    let origin = ws_rel.sheet_origin();
                     let start = st.start_doc;
-                    let end = widget_to_doc(&st, x, y);
+                    let end = widget_to_doc(&st, origin, x, y);
                     drop(st);
                     ws_rel.begin_text_box(start, end);
                     return;
+                }
+                DragMode::ResizeSelection { .. } => {
+                    st.sel_resize_orig = None;
+                    ws_rel.resize_badge.set_visible(false);
                 }
                 DragMode::SelectRect => {
                     // Single click without dragging deselects cleanly instead of creating a 1x1 box
@@ -1208,6 +1597,7 @@ impl CanvasWorkspace {
             let prev = st.drag;
             st.drag = DragMode::None;
             st.resize_preview = None;
+            st.sel_resize_orig = None;
             st.lasso_pts.clear();
             if matches!(prev, DragMode::Stroke { .. }) {
                 st.doc.end_stroke();
@@ -1222,6 +1612,35 @@ impl CanvasWorkspace {
         });
 
         self.drawing_area.add_controller(drag_ctrl);
+
+        // Double-click closes an open multi-click Polygon cleanly (matching MS Paint)
+        let dbl_click = gtk::GestureClick::new();
+        dbl_click.set_button(1);
+        let ws_dbl = self.clone();
+        dbl_click.connect_pressed(move |_, n_press, _, _| {
+            if n_press == 2 {
+                let closed = {
+                    let mut st = ws_dbl.state.borrow_mut();
+                    if st
+                        .doc
+                        .active_shape
+                        .as_ref()
+                        .is_some_and(|s| s.kind == ShapeKind::Polygon && !s.polygon_closed)
+                    {
+                        st.doc.polygon_close();
+                        st.invalidate_surface();
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if closed {
+                    ws_dbl.queue_overlay_redraw();
+                    ws_dbl.emit_change();
+                }
+            }
+        });
+        self.drawing_area.add_controller(dbl_click);
 
         // Hover pointer motion (cursor shape, ruler crosshairs, statusbar coords)
         let motion = gtk::EventControllerMotion::new();
@@ -1238,8 +1657,9 @@ impl CanvasWorkspace {
             ws_move.last_hover_widget.set((x, y));
             ws_move.update_cursor(Some((x, y)));
 
+            let origin = ws_move.sheet_origin();
             let mut st = ws_move.state.borrow_mut();
-            let pt = widget_to_doc(&st, x, y);
+            let pt = widget_to_doc(&st, origin, x, y);
             st.pointer_doc = Some(pt);
             drop(st);
             ws_move.h_ruler.queue_draw();
@@ -1284,8 +1704,9 @@ impl CanvasWorkspace {
             };
             let (doc_anchor, vp_anchor) = {
                 let (wx, wy) = ws_scroll.last_hover_widget.get();
+                let (sox, soy) = ws_scroll.sheet_origin();
                 let st = ws_scroll.state.borrow();
-                let doc_pt = ((wx - MARGIN) / st.zoom, (wy - MARGIN) / st.zoom);
+                let doc_pt = ((wx - sox) / st.zoom, (wy - soy) / st.zoom);
                 let vp_x = (wx - ws_scroll.scroll.hadjustment().value())
                     .clamp(0.0, ws_scroll.scroll.width().max(1) as f64);
                 let vp_y = (wy - ws_scroll.scroll.vadjustment().value())
@@ -1317,20 +1738,161 @@ impl CanvasWorkspace {
     }
 }
 
-fn widget_to_doc(st: &CanvasState, wx: f64, wy: f64) -> (i32, i32) {
+fn sheet_origin_for(st: &CanvasState, da_w: i32, da_h: i32) -> (f64, f64) {
+    if !st.center_canvas {
+        return (MARGIN, MARGIN);
+    }
+    let sw = st.doc.width() as f64 * st.zoom;
+    let sh = st.doc.height() as f64 * st.zoom;
+    let ox = ((da_w as f64 - sw) * 0.5).floor().max(MARGIN);
+    let oy = ((da_h as f64 - sh) * 0.5).floor().max(MARGIN);
+    (ox, oy)
+}
+
+fn widget_to_doc(st: &CanvasState, origin: (f64, f64), wx: f64, wy: f64) -> (i32, i32) {
     (
-        ((wx - MARGIN) / st.zoom).floor() as i32,
-        ((wy - MARGIN) / st.zoom).floor() as i32,
+        ((wx - origin.0) / st.zoom).floor() as i32,
+        ((wy - origin.1) / st.zoom).floor() as i32,
     )
 }
 
-fn resize_handle_at(st: &CanvasState, wx: f64, wy: f64) -> Option<(bool, bool)> {
-    let sw = MARGIN + st.doc.width() as f64 * st.zoom;
-    let sh = MARGIN + st.doc.height() as f64 * st.zoom;
+fn active_shape_handle_at(
+    st: &CanvasState,
+    origin: (f64, f64),
+    wx: f64,
+    wy: f64,
+) -> Option<SelHandle> {
+    let shape = st.doc.active_shape.as_ref()?;
+    if !shape.is_editable_box() {
+        return None;
+    }
+    bounds_handle_at(shape.bounds(), st.zoom, origin, wx, wy)
+}
+
+fn selection_handle_at(
+    st: &CanvasState,
+    origin: (f64, f64),
+    wx: f64,
+    wy: f64,
+) -> Option<SelHandle> {
+    let sel = st.doc.selection.as_ref()?;
+    if sel.is_empty() {
+        return None;
+    }
+    bounds_handle_at(sel.bounds, st.zoom, origin, wx, wy)
+}
+
+fn bounds_handle_at(
+    bounds: Rect,
+    zoom: f64,
+    origin: (f64, f64),
+    wx: f64,
+    wy: f64,
+) -> Option<SelHandle> {
+    let sx = origin.0 + bounds.x as f64 * zoom;
+    let sy = origin.1 + bounds.y as f64 * zoom;
+    let sw = bounds.w as f64 * zoom;
+    let sh = bounds.h as f64 * zoom;
+    let tol = 7.0;
+    let pts = [
+        (sx, sy, SelHandle::Nw),
+        (sx + sw, sy, SelHandle::Ne),
+        (sx + sw, sy + sh, SelHandle::Se),
+        (sx, sy + sh, SelHandle::Sw),
+        (sx + sw * 0.5, sy, SelHandle::N),
+        (sx + sw, sy + sh * 0.5, SelHandle::E),
+        (sx + sw * 0.5, sy + sh, SelHandle::S),
+        (sx, sy + sh * 0.5, SelHandle::W),
+    ];
+    for (hx, hy, handle) in pts {
+        if (wx - hx).abs() <= tol && (wy - hy).abs() <= tol {
+            return Some(handle);
+        }
+    }
+    None
+}
+
+fn compute_resized_selection_bounds(
+    orig: Rect,
+    handle: SelHandle,
+    cur: (i32, i32),
+    start: (i32, i32),
+    keep_aspect: bool,
+) -> Rect {
+    let dx = cur.0 - start.0;
+    let dy = cur.1 - start.1;
+    let mut left = orig.x;
+    let mut top = orig.y;
+    let mut right = orig.right();
+    let mut bottom = orig.bottom();
+
+    match handle {
+        SelHandle::Nw => {
+            left = (orig.x + dx).min(right - 1);
+            top = (orig.y + dy).min(bottom - 1);
+        }
+        SelHandle::N => {
+            top = (orig.y + dy).min(bottom - 1);
+        }
+        SelHandle::Ne => {
+            right = (orig.right() + dx).max(left + 1);
+            top = (orig.y + dy).min(bottom - 1);
+        }
+        SelHandle::E => {
+            right = (orig.right() + dx).max(left + 1);
+        }
+        SelHandle::Se => {
+            right = (orig.right() + dx).max(left + 1);
+            bottom = (orig.bottom() + dy).max(top + 1);
+        }
+        SelHandle::S => {
+            bottom = (orig.bottom() + dy).max(top + 1);
+        }
+        SelHandle::Sw => {
+            left = (orig.x + dx).min(right - 1);
+            bottom = (orig.bottom() + dy).max(top + 1);
+        }
+        SelHandle::W => {
+            left = (orig.x + dx).min(right - 1);
+        }
+    }
+
+    let mut w = (right - left).max(1);
+    let mut h = (bottom - top).max(1);
+    if keep_aspect
+        && matches!(
+            handle,
+            SelHandle::Nw | SelHandle::Ne | SelHandle::Se | SelHandle::Sw
+        )
+    {
+        let ratio = orig.w.max(1) as f64 / orig.h.max(1) as f64;
+        if (w as f64 / orig.w.max(1) as f64) >= (h as f64 / orig.h.max(1) as f64) {
+            h = ((w as f64 / ratio).round() as i32).max(1);
+        } else {
+            w = ((h as f64 * ratio).round() as i32).max(1);
+        }
+        if matches!(handle, SelHandle::Nw | SelHandle::Sw) {
+            left = right - w;
+        }
+        if matches!(handle, SelHandle::Nw | SelHandle::Ne) {
+            top = bottom - h;
+        }
+    }
+    Rect::new(left, top, w, h)
+}
+
+fn resize_handle_at(
+    st: &CanvasState,
+    origin: (f64, f64),
+    wx: f64,
+    wy: f64,
+) -> Option<(bool, bool)> {
+    let sw = origin.0 + st.doc.width() as f64 * st.zoom;
+    let sh = origin.1 + st.doc.height() as f64 * st.zoom;
     let handles = [
         (sw, sh, (true, true)),
-        (sw, MARGIN + st.doc.height() as f64 * st.zoom * 0.5, (true, false)),
-        (MARGIN + st.doc.width() as f64 * st.zoom * 0.5, sh, (false, true)),
+        (sw, origin.1 + st.doc.height() as f64 * st.zoom * 0.5, (true, false)),
+        (origin.0 + st.doc.width() as f64 * st.zoom * 0.5, sh, (false, true)),
     ];
     for (hx, hy, axes) in handles {
         if wx >= hx - 5.0 && wx <= hx + HANDLE_SIZE + 6.0 && wy >= hy - 5.0 && wy <= hy + HANDLE_SIZE + 6.0 {
@@ -1340,16 +1902,24 @@ fn resize_handle_at(st: &CanvasState, wx: f64, wy: f64) -> Option<(bool, bool)> 
     None
 }
 
-fn draw_ruler(
-    area: &gtk::DrawingArea,
-    cr: &Context,
+struct RulerLayout {
     w: i32,
     h: i32,
     vertical: bool,
     zoom: f64,
     origin: f64,
     pointer: Option<(i32, i32)>,
-) {
+}
+
+fn draw_ruler(area: &gtk::DrawingArea, cr: &Context, layout: RulerLayout) {
+    let RulerLayout {
+        w,
+        h,
+        vertical,
+        zoom,
+        origin,
+        pointer,
+    } = layout;
     let dark = is_dark_theme(area);
     let (bg, border, tick_col, ptr_col) = if dark {
         ((0.15, 0.15, 0.15), (0.24, 0.24, 0.24), (0.62, 0.62, 0.62), (0.21, 0.52, 0.89))
@@ -1509,6 +2079,11 @@ fn render_text_layer(
         let layout = pangocairo::functions::create_layout(&cr);
         layout.set_width(w * pango::SCALE);
         layout.set_wrap(pango::WrapMode::WordChar);
+        layout.set_alignment(match style.align {
+            TextAlign::Left => pango::Alignment::Left,
+            TextAlign::Center => pango::Alignment::Center,
+            TextAlign::Right => pango::Alignment::Right,
+        });
 
         let mut desc = pango::FontDescription::new();
         desc.set_family(&style.family);

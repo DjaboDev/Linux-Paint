@@ -15,6 +15,48 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
         "brush_airbrush" => {
             r#"<path d="M8 9h9v5H8z M13 9V5h4 M11 14v7h4v-7 M17 11h4"/><circle cx="4" cy="8" r=".7"/><circle cx="3" cy="12" r=".7"/><circle cx="4" cy="16" r=".7"/><circle cx="1" cy="10" r=".5"/><circle cx="1" cy="14" r=".5"/>"#.into()
         }
+        "brush_calligraphy1" => {
+            r#"<path d="M5 19l4-1 10-10-3-3-10 10z M14 7l3 3 M4 20l4-1"/>"#.into()
+        }
+        "brush_calligraphy2" => {
+            r#"<path d="M19 19l-4-1-10-10 3-3 10 10z M10 7l-3 3 M20 20l-4-1"/>"#.into()
+        }
+        "brush_oil" => {
+            r#"<path d="M12 13L19 3q2-1 2 1l-7 10z"/><path d="M7 13h8v4q-1 4-5 5-4-1-3-5z" fill="currentColor"/><path d="M9 17v4 M12 17v4"/>"#.into()
+        }
+        "brush_crayon" => {
+            r#"<path d="M5 19l2-5L17 4l3 3-10 10z M13 8l3 3 M10 11l3 3"/>"#.into()
+        }
+        "brush_marker" => {
+            r#"<path d="M4 20l2-4 10-10 4 4-10 10z M13 9l4 4 M3 21h5"/>"#.into()
+        }
+        "brush_natural_pencil" => {
+            r#"<path d="M4 20l2-5L17 4l3 3-11 11z M15 6l3 3 M6 15l3 3"/>"#.into()
+        }
+        "brush_watercolor" => {
+            r#"<path d="M12 3q6 7 6 11a6 6 0 1 1-12 0q0-4 6-11z"/><path d="M9 15a3 3 0 0 0 3 3"/>"#.into()
+        }
+        "heart" => {
+            r#"<path d="M12 20.5C6.5 16.5 3 13 3 8.8A4.8 4.8 0 0 1 12 6.2a4.8 4.8 0 0 1 9 2.6c0 4.2-3.5 7.7-9 11.7z"/>"#.into()
+        }
+        "lightning" => {
+            r#"<path d="M10 2h6l-3 7h6l-9 13 2-8H6z"/>"#.into()
+        }
+        "layers" => {
+            r#"<path d="M12 3L3 8l9 5 9-5z M3 13l9 5 9-5 M3 17.5l9 4.5 9-4.5"/>"#.into()
+        }
+        "eye" => {
+            r#"<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.6"/>"#.into()
+        }
+        "eye_off" => {
+            r#"<path d="M3 3l18 18 M10.5 6.2A9.8 9.8 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3.4 3.8 M6.4 8.6A17 17 0 0 0 2 12s4 6 10 6a9.8 9.8 0 0 0 3.2-.5"/>"#.into()
+        }
+        "magic_eraser" => {
+            r#"<path d="M3 15l8-8 7 7-6 6H7z M8 10l7 7 M13 20h8"/><path d="M18 3v4 M16 5h4 M21 8v2 M20 9h2"/>"#.into()
+        }
+        "object_select" => {
+            r#"<rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2.5"/><path d="M12 7l1.3 3.2L16.5 11.5l-3.2 1.3L12 16l-1.3-3.2-3.2-1.3 3.2-1.3z" fill="currentColor"/>"#.into()
+        }
         "background" => {
             r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M4 17l6-7 5 5 4-4 M6 3v3 M3 6h3 M17 18l4 3 M21 18l-4 3"/>"#.into()
         }
@@ -51,6 +93,9 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
         "size" => {
             r#"<path d="M3 4h18 M3 9h18"/><path d="M3 15h18" stroke-width="3"/><path d="M3 21h18" stroke-width="4"/>"#.into()
         }
+        "align_left" => r#"<path d="M3 5h18 M3 10h12 M3 15h16 M3 20h10"/>"#.into(),
+        "align_center" => r#"<path d="M3 5h18 M6 10h12 M4 15h16 M7 20h10"/>"#.into(),
+        "align_right" => r#"<path d="M3 5h18 M9 10h12 M5 15h16 M11 20h10"/>"#.into(),
         "line" => r#"<path d="M3 21L21 3"/>"#.into(),
         "curve" => r#"<path d="M2 17C8 0 14 24 22 7"/>"#.into(),
         "ellipse" => r#"<ellipse cx="12" cy="12" rx="10" ry="7"/>"#.into(),

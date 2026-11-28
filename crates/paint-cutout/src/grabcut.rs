@@ -269,11 +269,11 @@ impl Gmm {
                     }
                 }
             }
-            for r in 0..3 {
-                for c in 0..3 {
-                    cov[r][c] *= inv_n;
+            for (r, row) in cov.iter_mut().enumerate() {
+                for cell in row.iter_mut() {
+                    *cell *= inv_n;
                 }
-                cov[r][r] += 1.0; // Regularization prevents singular covariance on flat colors
+                row[r] += 1.0; // Regularization prevents singular covariance on flat colors
             }
 
             let (det, inv_cov) = invert_3x3(cov);

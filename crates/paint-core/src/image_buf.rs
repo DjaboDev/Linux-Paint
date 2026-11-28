@@ -356,6 +356,104 @@ impl ImageBuffer {
         }
     }
 
+    /// Applies horizontal and/or vertical affine skew (shear) in degrees (`-89..=89`),
+    /// expanding bounds to fit the skewed image with bilinear premultiplied sampling.
+    pub fn skew(&self, horiz_deg: f32, vert_deg: f32, bg: Rgba) -> Result<Self, ImageError> {
+        let h_deg = horiz_deg.clamp(-89.0, 89.0);
+        let v_deg = vert_deg.clamp(-89.0, 89.0);
+        if h_deg.abs() < 0.01 && v_deg.abs() < 0.01 {
+            return Ok(self.clone());
+        }
+        let shx = h_deg.to_radians().tan();
+        let shy = v_deg.to_radians().tan();
+        let det = 1.0 - shx * shy;
+        if det.abs() < 1e-4 {
+            return Err(ImageError::InvalidDimensions(self.width, self.height));
+        }
+
+        let wf = self.width as f32;
+        let hf = self.height as f32;
+        let corners = [
+            (0.0f32, 0.0f32),
+            (wf, shy * wf),
+            (shx * hf, hf),
+            (wf + shx * hf, shy * wf + hf),
+        ];
+        let min_x = corners.iter().map(|c| c.0).fold(f32::INFINITY, f32::min);
+        let max_x = corners.iter().map(|c| c.0).fold(f32::NEG_INFINITY, f32::max);
+        let min_y = corners.iter().map(|c| c.1).fold(f32::INFINITY, f32::min);
+        let max_y = corners.iter().map(|c| c.1).fold(f32::NEG_INFINITY, f32::max);
+
+        let new_w = (max_x - min_x).ceil().max(1.0) as u32;
+        let new_h = (max_y - min_y).ceil().max(1.0) as u32;
+        validate_dimensions(new_w, new_h)?;
+
+        let mut out = Self::blank(new_w, new_h, bg);
+        let inv_det = 1.0 / det;
+        let sw = self.width as i32;
+        let sh = self.height as i32;
+
+        let sample_premul = |ix: i32, iy: i32| -> [f32; 4] {
+            if ix < 0 || iy < 0 || ix >= sw || iy >= sh {
+                return [0.0; 4];
+            }
+            let p = self.get_pixel(ix as u32, iy as u32);
+            let a = p.a as f32 / 255.0;
+            [
+                (p.r as f32 / 255.0) * a,
+                (p.g as f32 / 255.0) * a,
+                (p.b as f32 / 255.0) * a,
+                a,
+            ]
+        };
+
+        for dy in 0..new_h {
+            let y_p = dy as f32 + 0.5 + min_y;
+            for dx in 0..new_w {
+                let x_p = dx as f32 + 0.5 + min_x;
+                let sx = (x_p - shx * y_p) * inv_det - 0.5;
+                let sy = (y_p - shy * x_p) * inv_det - 0.5;
+                if sx < -1.0 || sy < -1.0 || sx > wf || sy > hf {
+                    continue;
+                }
+                let x0 = sx.floor() as i32;
+                let y0 = sy.floor() as i32;
+                let fx = sx - x0 as f32;
+                let fy = sy - y0 as f32;
+
+                let c00 = sample_premul(x0, y0);
+                let c10 = sample_premul(x0 + 1, y0);
+                let c01 = sample_premul(x0, y0 + 1);
+                let c11 = sample_premul(x0 + 1, y0 + 1);
+
+                let w00 = (1.0 - fx) * (1.0 - fy);
+                let w10 = fx * (1.0 - fy);
+                let w01 = (1.0 - fx) * fy;
+                let w11 = fx * fy;
+
+                let a = (c00[3] * w00 + c10[3] * w10 + c01[3] * w01 + c11[3] * w11).clamp(0.0, 1.0);
+                if a <= 1e-5 {
+                    continue;
+                }
+                let r = ((c00[0] * w00 + c10[0] * w10 + c01[0] * w01 + c11[0] * w11) / a)
+                    .clamp(0.0, 1.0);
+                let g = ((c00[1] * w00 + c10[1] * w10 + c01[1] * w01 + c11[1] * w11) / a)
+                    .clamp(0.0, 1.0);
+                let b = ((c00[2] * w00 + c10[2] * w10 + c01[2] * w01 + c11[2] * w11) / a)
+                    .clamp(0.0, 1.0);
+                let fg = Rgba::new(
+                    (r * 255.0).round() as u8,
+                    (g * 255.0).round() as u8,
+                    (b * 255.0).round() as u8,
+                    (a * 255.0).round() as u8,
+                );
+                let blended = Rgba::blend_over(bg, fg);
+                out.set_pixel(dx, dy, blended);
+            }
+        }
+        Ok(out)
+    }
+
     /// Loads an image from disk with EXIF auto-orientation and 32 MP limit check.
     pub fn load_from_path(path: &Path) -> Result<Self, ImageError> {
         let reader = ImageReader::open(path)?.with_guessed_format()?;
