@@ -1,14 +1,11 @@
-# Linux Paint 0.4.1 — modern dialogs and safer background removal
+# Linux Paint 0.5.0 — Native Rust + GTK4 rewrite
 
-Linux-only update to the 0.4.0 baseline. Available packages: **tar.gz, AppImage, Flatpak, deb and rpm**, with SHA256 checksums.
+Complete rewrite of Linux Paint in **Rust** and **pure GTK4**, replacing Python, PySide6, NumPy, OpenCV, Pillow, and PyInstaller with a lean, fast, memory-safe native Linux application.
 
-- Replaced traditional message boxes with readable modal alerts, internal headings, safe cancellation and clearly distinguished save/discard actions.
-- Unified action-dialog headers for background removal, color editing, resizing and keyboard shortcuts; removed legacy colored button icons.
-- Larger horizontal minus/plus numeric controls retain keyboard editing and respect their limits in both themes.
-- Original-image comparison is read-only. Starting detection returns to the result preview, preventing edits from being hidden behind the original image.
-- Magic selection supports feathering and expansion/contraction without creating permanent erase markings.
-- Border detection samples the dominant border color instead of erasing every object touching the image boundary.
-- Corrected one-pixel correction brushes, true 100% preview after layout changes, excessive checkerboard drawing at high zoom and completed worker cleanup.
-- Release automation safely recognizes an already published version instead of failing on duplicate creation.
+## Highlights
 
-42 regression tests cover drawing, persistence, localization, dialogs and cutout behavior, including original comparison before/after detection, magic selection, manual corrections, refinement, undo/reset, transparency, zoom, failures and cancellation. The cached local ONNX model was additionally exercised on a real app-icon image with an opaque background. These checks do not guarantee a perfect cutout for every photograph; review the preview and use keep/remove corrections as needed.
+- **Adapts to every Linux desktop**: built on pure GTK4 (without forcing Libadwaita) using semantic theme colors and standard `xdg-desktop-portal` dialogs — follows GNOME Adwaita, KDE Breeze-GTK, Hyprland/Omarchy themes, and tiling WM decoration layouts (`gtk-decoration-layout`) automatically.
+- **Drastically smaller and faster**: drops unpacked install size by ~10×+ compared to the 480 MB Python/PyInstaller bundle, with near-instant startup, native-speed flood-fill, non-destructive live shape previews, and compact dirty-rect Undo/Redo history.
+- **Zero OpenCV dependency**: magic selection, border detection, elliptical morphology, Gaussian blur, exact O(W·H) color-halo decontamination, and deterministic GrabCut are implemented in pure Rust (`crates/paint-cutout`), while keeping full compatibility with the existing local BiRefNet ONNX model cache (`~/.cache/LinuxPaint/models/`) via `ort`.
+- **Fixed selection transforms**: flipping horizontally/vertically, rotating 90°/180°/270°, and inverting colors now transform **only the active selection** when a selection is present, matching classic MS Paint behavior.
+- **Cleaner licensing**: removed legacy embedded MS Paint bitmap icons in favor of 100% original symbolic SVG artwork.

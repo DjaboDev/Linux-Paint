@@ -4,11 +4,17 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>Linux Paint</name>
-  <summary>Draw, edit images and remove backgrounds locally</summary>
-  <description><p>A compact ribbon image editor with brushes, text, shapes, selection and local AI background removal.</p></description>
+  <summary>Native Rust + GTK4 image editor with local background removal</summary>
+  <description>
+    <p>Linux Paint combines the familiarity of classic Paint with a compact adaptive ribbon, native desktop integration across GNOME, KDE Plasma, Hyprland, Sway, XFCE and other Linux environments, and fast local background removal.</p>
+  </description>
   <launchable type="desktop-id">io.github.DjaboDev.LinuxPaint.desktop</launchable>
   <url type="homepage">https://github.com/DjaboDev/Linux-Paint</url>
   <provides><binary>linux-paint</binary></provides>
   <content_rating type="oars-1.1"/>
-  <releases><release version="0.4.1" date="2026-10-14"/><release version="0.4.0" date="2026-10-14"/></releases>
+  <releases>
+    <release version="0.5.0" date="2026-11-27"/>
+    <release version="0.4.1" date="2026-10-14"/>
+    <release version="0.4.0" date="2026-10-14"/>
+  </releases>
 </component>

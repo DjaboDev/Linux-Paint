@@ -1,23 +1,18 @@
 # Third-party notices
 
-Linux Paint code is licensed under the project MIT license. The upstream project is blankresearch/ClassicPaint by Youssef. The original embedded Microsoft Paint artwork is separately licensed and is not covered by the Python code MIT license. Linux Paint's current application icon and symbolic ribbon are original replacement artwork; some legacy cursor/reference resources remain in the source.
+Linux Paint's Rust code, symbolic SVG ribbon icons, and application icon are licensed under the project MIT license. Legacy embedded Microsoft Paint bitmap icons from the earlier Python fork were removed in the 0.5.0 Rust rewrite.
 
-## Background segmentation
+Original project inspiration: [blankresearch/ClassicPaint](https://github.com/blankresearch/ClassicPaint).
 
-- OpenCV: https://github.com/opencv/opencv — Apache License 2.0. GrabCut runs locally on user masks.
-- ONNX Runtime: https://github.com/microsoft/onnxruntime — MIT License.
-- NumPy: https://numpy.org/ — BSD-3-Clause.
-- Pillow: https://python-pillow.github.io/ — HPND License.
-- BiRefNet: https://github.com/ZhengPeng7/BiRefNet — MIT License, Copyright (c) 2024 ZhengPeng.
-- Downloadable ONNX model: BiRefNet General Lite, distributed by https://github.com/danielgatis/rembg/releases/tag/v0.0.0. File: `BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx`. Expected MD5: `4fab47adc4ff364be1713e97b7e66334`. The model is downloaded separately, never bundled in the repository or executable.
-- Input normalization (ImageNet mean/std, 1024px input), output sigmoid and model metadata were verified against the rembg BiRefNet sessions: https://github.com/danielgatis/rembg/tree/main/rembg/sessions — MIT License, Copyright (c) 2020-present Daniel Gatis. Linux Paint does not bundle rembg or depend on its Python package.
+## Core & Desktop Libraries
 
-MIT license notice for BiRefNet and rembg:
+- **GTK 4 / gtk-rs** (LGPL-2.1 / MIT) — Native Linux UI, Wayland/X11 integration, Pango/Cairo text and printing, xdg-desktop-portal dialogs.
+- **tiny-skia & resvg** (BSD-3-Clause / MPL-2.0) — Pure-Rust 2D vector rasterization and SVG rendering.
+- **image & fast_image_resize** (MIT / Apache-2.0) — Image decoding/encoding and SIMD Lanczos3 resampling.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+## Background Segmentation
 
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-Qt / PySide6 are distributed under their applicable LGPL/GPL/commercial licenses. PyInstaller distributes bootloaders under GPL with its bundling exception. See the license files included by each dependency.
+- Magic selection, border detection, morphological operations, color halo decontamination (Felzenszwalb-Huttenlocher 2D EDT), and GrabCut are implemented directly in pure Rust (`crates/paint-cutout`).
+- **ONNX Runtime** (`ort` bindings, MIT License): https://github.com/microsoft/onnxruntime — runs optional local AI segmentation.
+- **BiRefNet** (MIT License, Copyright (c) 2024 ZhengPeng): https://github.com/ZhengPeng7/BiRefNet
+- Downloadable ONNX model: BiRefNet General Lite, distributed by https://github.com/danielgatis/rembg/releases/tag/v0.0.0. File: `BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx`. Expected MD5: `4fab47adc4ff364be1713e97b7e66334`. Downloaded on demand into `~/.cache/LinuxPaint/models/` and never bundled in the repository or executable.

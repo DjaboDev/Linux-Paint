@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/paint-core",
+    "crates/paint-cutout",
+    "crates/paint-app",
+]
+
+[workspace.package]
+version = "0.5.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/DjaboDev/Linux-Paint"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

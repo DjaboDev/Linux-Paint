@@ -2,12 +2,12 @@
 Type=Application
 Name=Linux Paint
 GenericName=Image Editor
-Comment=Editor de imagens com interface ribbon
+Comment=Editor de imagens nativo com interface ribbon e remoção local de fundo
 Exec=linux-paint %f
 Icon=io.github.DjaboDev.LinuxPaint
 Terminal=false
 Categories=Graphics;2DGraphics;RasterGraphics;
 MimeType=image/png;image/jpeg;image/bmp;image/gif;image/webp;image/tiff;
-StartupWMClass=LinuxPaint
+StartupWMClass=io.github.DjaboDev.LinuxPaint
 StartupNotify=true
-Keywords=paint;draw;painting;ribbon;
+Keywords=paint;draw;painting;ribbon;cutout;

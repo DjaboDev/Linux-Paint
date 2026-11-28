@@ -1,44 +1,10 @@
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Python cache
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-
-# Build outputs
-build/
-dist/
-*.spec
-*.egg-info/
-
-# Editor files
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS files
+/target/
+/dist/
+/release/
+*.AppImage
+*.tar.gz
+*.deb
+*.rpm
+*.flatpak
+*.sha256
 .DS_Store
-._*
-Thumbs.db
-Desktop.ini
-
-# Local configuration
-.env
-.env.*
-!.env.example
-
-# Logs and crash dumps
-*.log
-core
-core.*
-
-# Local model cache and QA downloads
-.qa-cache/
-qa-local/
-release/LinuxPaint-*

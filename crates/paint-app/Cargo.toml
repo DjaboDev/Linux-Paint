@@ -1,0 +1,30 @@
+[package]
+name = "paint-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "linux-paint"
+path = "src/main.rs"
+
+[features]
+default = ["ai"]
+ai = ["paint-cutout/ai"]
+
+[dependencies]
+paint-core = { path = "../paint-core" }
+paint-cutout = { path = "../paint-cutout", default-features = false }
+gtk = { package = "gtk4", version = "0.9", features = ["v4_12"] }
+gdk-pixbuf = "0.20"
+pango = "0.20"
+pangocairo = "0.20"
+cairo-rs = "0.20"
+glib = "0.20"
+gio = "0.20"
+async-channel = "2"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+dirs = "6"
+resvg = "0.45"
+tiny-skia = "0.11"

@@ -1,68 +1,36 @@
-name: Linux builds and release
+name: Build Linux Paint (Rust + GTK4)
+
 on:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
-permissions:
-  contents: read
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+
 jobs:
-  build:
-    name: Linux-x86_64
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
+  build-linux:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-      - name: Linux Qt runtime libraries
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxkbcommon0 libxcb-cursor0 rpm cpio flatpak
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt
-      - name: Unit and UI regression tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-        run: python -m unittest discover -v
-      - name: Application smoke test
-        run: python smoke.py
-      - name: Build and test native executable
-        run: python build.py --arch x86_64
-      - name: Install Flatpak build runtime
+
+      - name: Install GTK4 & packaging dependencies
         run: |
-          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak --user install --noninteractive -y flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
-      - name: Build and test deb, rpm and Flatpak
-        run: python linux_packages.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Linux-x86_64
-          path: release/LinuxPaint-*
-          if-no-files-found: error
-          retention-days: 14
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-      - name: Publish Linux packages together
-        env:
-          GH_TOKEN: ${{ github.token }}
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev pkg-config dpkg-dev rpm
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests & build packages
         run: |
-          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            echo "Release ${{ github.ref_name }} is already published; keeping its verified packages."
-          else
-            gh release create "${{ github.ref_name }}" artifacts/LinuxPaint-* --title "Linux Paint ${{ github.ref_name }}" --notes-file RELEASE_NOTES.md --verify-tag
-          fi
+          chmod +x scripts/package-linux.sh
+          ./scripts/package-linux.sh
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-paint-packages
+          path: release/*
