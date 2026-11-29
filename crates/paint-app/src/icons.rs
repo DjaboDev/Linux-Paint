@@ -129,10 +129,46 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
                 </defs>
                 <circle cx="11.5" cy="12.5" r="8.5" fill="url(#g1)"/>
                 <circle cx="11.5" cy="12.5" r="3.4" fill="#ffffff" fill-opacity="0.22"/>
-                <circle cx="18.2" cy="6.2" r="4.2" fill="#20232a"/>
+                <circle cx="18.2" cy="6.2" r="4.2" fill="#262626"/>
                 <circle cx="18.2" cy="6.2" r="3.4" fill="#60cdff"/>
-                <path d="M18.2 4.4v3.6 M16.4 6.2h3.6" stroke="#111827" stroke-width="1.4" stroke-linecap="round"/>
+                <path d="M18.2 4.4v3.6 M16.4 6.2h3.6" stroke="#141414" stroke-width="1.4" stroke-linecap="round"/>
             </svg>"##.to_string();
+        }
+        "ai_spark" => {
+            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <defs>
+                    <linearGradient id="ai1" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="#38bdf8"/>
+                        <stop offset="50%" stop-color="#818cf8"/>
+                        <stop offset="100%" stop-color="#f472b6"/>
+                    </linearGradient>
+                    <linearGradient id="ai2" x1="0%" y1="100%" x2="100%" y2="0%">
+                        <stop offset="0%" stop-color="#34d399"/>
+                        <stop offset="100%" stop-color="#fbbf24"/>
+                    </linearGradient>
+                </defs>
+                <path d="M10.5 3.2c.6 4.4 2.4 6.2 6.8 6.8-4.4.6-6.2 2.4-6.8 6.8-.6-4.4-2.4-6.2-6.8-6.8 4.4-.6 6.2-2.4 6.8-6.8z" fill="url(#ai1)"/>
+                <path d="M18.2 12.6c.3 2.1 1.1 2.9 3.2 3.2-2.1.3-2.9 1.1-3.2 3.2-.3-2.1-1.1-2.9-3.2-3.2 2.1-.3 2.9-1.1 3.2-3.2z" fill="url(#ai2)"/>
+            </svg>"##.to_string();
+        }
+        "object_select" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M5 10a5.5 5.5 0 0 1 10.6-2.1" fill="none" stroke="{color_hex}" stroke-width="1.6" stroke-dasharray="2.4 2" stroke-linecap="round"/>
+                    <path d="M5.5 14.5A5.5 5.5 0 0 0 11 19" fill="none" stroke="{color_hex}" stroke-width="1.6" stroke-dasharray="2.4 2" stroke-linecap="round"/>
+                    <path d="M13 11.5l7.2 3.4-3.1 1.2-1.2 3.1z" fill="#60cdff" stroke="#60cdff" stroke-width="1.1" stroke-linejoin="round"/>
+                    <path d="M17.5 3.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" fill="#60cdff"/>
+                </svg>"##
+            );
+        }
+        "brush_v" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M9 3h6l-.8 7.5H9.8z" fill="none" stroke="{color_hex}" stroke-width="1.5" stroke-linejoin="round"/>
+                    <rect x="9.5" y="10.5" width="5" height="2.8" rx="0.6" fill="#60cdff" fill-opacity="0.35" stroke="{color_hex}" stroke-width="1.4"/>
+                    <path d="M9.6 13.5h4.8c0 3.2-.6 5.6-2.4 7.3-1.8-1.7-2.4-4.1-2.4-7.3z" fill="{color_hex}" fill-opacity="0.88"/>
+                </svg>"##
+            );
         }
         _ => {}
     }
@@ -178,9 +214,6 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
         "eye_off" => {
             r#"<path d="M3 3l18 18 M10.5 6.2A9.8 9.8 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3.4 3.8 M6.4 8.6A17 17 0 0 0 2 12s4 6 10 6a9.8 9.8 0 0 0 3.2-.5"/>"#.into()
         }
-        "object_select" => {
-            r#"<rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2.5"/><path d="M12 7l1.3 3.2L16.5 11.5l-3.2 1.3L12 16l-1.3-3.2-3.2-1.3 3.2-1.3z" fill="currentColor"/>"#.into()
-        }
         "save" => {
             r#"<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 3v6h8V3 M8 21v-7h8v7"/>"#.into()
         }
@@ -214,6 +247,86 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
         "fit_screen" => r#"<path d="M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5"/>"#.into(),
         "settings" => {
             r#"<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4 M12 18.8v2.4 M4.9 4.9l1.7 1.7 M17.4 17.4l1.7 1.7 M2.8 12h2.4 M18.8 12h2.4 M4.9 19.1l1.7-1.7 M17.4 6.6l1.7-1.7"/>"#.into()
+        }
+        "export" => {
+            r#"<path d="M12 15V4 M8 8l4-4 4 4 M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>"#.into()
+        }
+        "import_canvas" => {
+            r#"<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.4"/><path d="M4 16l4-4 3 3 3-3 6 5 M12 2v5 M9.5 4.8L12 7.2l2.5-2.4"/>"#.into()
+        }
+        "recent" => {
+            r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.8l3.2 2"/>"#.into()
+        }
+        "save_as" => {
+            r#"<path d="M5 3h11l3 3v5 M5 3v16a2 2 0 0 0 2 2h4 M8 3v5h7V3"/><path d="M14.5 19.5l5-5 1.8 1.8-5 5H14.5z"/>"#.into()
+        }
+        "save_project" => {
+            r#"<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 3v5h8V3 M7.5 13.5L12 16l4.5-2.5 M7.5 16.5L12 19l4.5-2.5"/>"#.into()
+        }
+        "print" => {
+            r#"<path d="M6 9V4h12v5 M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="6" rx="1"/>"#.into()
+        }
+        "wallpaper" => {
+            r#"<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8 M12 17v4 M4 14l4.5-4 3.5 3 2.5-2 5.5 4"/>"#.into()
+        }
+        "properties" => {
+            r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 9.5h9 M7.5 13h6 M7.5 16.5h4"/>"#.into()
+        }
+        "exit" => r#"<path d="M6 6l12 12 M18 6L6 18"/>"#.into(),
+        "trash" => {
+            r#"<path d="M4 7h16 M9 4h6 M6 7l1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13 M10 11v6 M14 11v6"/>"#.into()
+        }
+        "select_all" => {
+            r#"<rect x="3.5" y="3.5" width="17" height="17" rx="1.5" stroke-dasharray="3 2"/><rect x="7.5" y="7.5" width="9" height="9" rx="1"/>"#.into()
+        }
+        "invert_sel" => {
+            r#"<rect x="3.5" y="3.5" width="17" height="17" rx="1.5" stroke-dasharray="3 2"/><path d="M8 8h8v8H8z" fill="currentColor" opacity="0.35"/>"#.into()
+        }
+        "invert_colors" => {
+            r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>"#.into()
+        }
+        "zoom_in" => {
+            r#"<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L20 20 M10.5 7.5v6 M7.5 10.5h6"/>"#.into()
+        }
+        "zoom_out" => {
+            r#"<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L20 20 M7.5 10.5h6"/>"#.into()
+        }
+        "zoom_100" => {
+            r#"<rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 9.5v5 M12 9.5v5 M16 9.5v5"/>"#.into()
+        }
+        "rulers" => {
+            r#"<path d="M4 4h16v4H8v12H4z M11 4v2.5 M15 4v2.5 M4 11h2.5 M4 15h2.5"/>"#.into()
+        }
+        "grid" => {
+            r#"<rect x="3.5" y="3.5" width="17" height="17" rx="1.5"/><path d="M9.2 3.5v17 M14.8 3.5v17 M3.5 9.2h17 M3.5 14.8h17"/>"#.into()
+        }
+        "statusbar" => {
+            r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 15h17"/>"#.into()
+        }
+        "thumbnail" => {
+            r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><rect x="11.5" y="10.5" width="6.5" height="6" rx="1" fill="currentColor" opacity="0.35"/>"#.into()
+        }
+        "fullscreen" => {
+            r#"<path d="M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5 M4 4l5.5 5.5 M20 4l-5.5 5.5 M4 20l5.5-5.5 M20 20l-5.5-5.5"/>"#.into()
+        }
+        "opacity_drop" => {
+            r#"<path d="M12 3.5C9.5 7 6 10.5 6 14.5a6 6 0 0 0 12 0C18 10.5 14.5 7 12 3.5z"/><path d="M12 3.5a6 6 0 0 1 0 17z" fill="currentColor" opacity="0.7"/>"#.into()
+        }
+        "hardness" => {
+            r#"<circle cx="12" cy="12" r="8" stroke-dasharray="2.5 2"/><circle cx="12" cy="12" r="4" fill="currentColor"/>"#.into()
+        }
+        "check" => r#"<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2"/>"#.into(),
+        "chevron_right" => r#"<path d="M9 6l6 6-6 6"/>"#.into(),
+        "chevron_down" => r#"<path d="M6 9l6 6 6-6"/>"#.into(),
+        "chevron_up" => r#"<path d="M6 15l6-6 6 6"/>"#.into(),
+        "link_chain" => {
+            r#"<path d="M10 13a4 4 0 0 0 5.6 0l2.2-2.2a4 4 0 0 0-5.6-5.6L10.8 6.6 M14 11a4 4 0 0 0-5.6 0l-2.2 2.2a4 4 0 1 0 5.6 5.6l1.4-1.4"/>"#.into()
+        }
+        "folder" => {
+            r#"<path d="M3 6.5a2 2 0 0 1 2-2h4.5l2 2H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#.into()
+        }
+        "bg_tile" => {
+            r#"<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 12h16 M12 4v16" opacity="0.45"/>"#.into()
         }
         "line" => r#"<path d="M3 21L21 3"/>"#.into(),
         "curve" => r#"<path d="M2 17C8 0 14 24 22 7"/>"#.into(),
@@ -443,5 +556,70 @@ pub fn tool_cursor_texture(size: u32, square: bool) -> gdk::MemoryTexture {
         gdk::MemoryFormat::R8g8b8a8Premultiplied,
         &bytes,
         (dim * 4) as usize,
+    )
+}
+
+/// Renders an authentic Windows 11 Paint wavy stroke preview for the Brushes dropdown list.
+pub fn brush_preview_texture(
+    style: paint_core::BrushStyle,
+    width: u32,
+    height: u32,
+    color_hex: &str,
+) -> gdk::MemoryTexture {
+    use paint_core::BrushStyle;
+    let w = width.max(32);
+    let h = height.max(14);
+    let stroke_svg = match style {
+        BrushStyle::Round => format!(
+            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="3.6" stroke-linecap="round"/>"#
+        ),
+        BrushStyle::Square => format!(
+            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="3.6" stroke-linecap="square"/>"#
+        ),
+        BrushStyle::Calligraphy1 => format!(
+            r#"<path d="M4 12 C 18 4, 34 18, 52 8" fill="none" stroke="{color_hex}" stroke-width="2.2" stroke-linecap="round"/><path d="M8 10 C 20 5, 32 16, 46 11" fill="none" stroke="{color_hex}" stroke-width="3.8" stroke-linecap="butt" opacity="0.88"/>"#
+        ),
+        BrushStyle::Calligraphy2 => format!(
+            r#"<path d="M4 9 C 18 16, 34 4, 52 12" fill="none" stroke="{color_hex}" stroke-width="2.2" stroke-linecap="round"/><path d="M10 11 C 22 15, 34 5, 48 10" fill="none" stroke="{color_hex}" stroke-width="3.8" stroke-linecap="butt" opacity="0.88"/>"#
+        ),
+        BrushStyle::Airbrush => format!(
+            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="5" stroke-dasharray="1.2 2.4" stroke-linecap="round" opacity="0.52"/><path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="2.2" stroke-dasharray="1 3" stroke-linecap="round" opacity="0.85"/>"#
+        ),
+        BrushStyle::Oil => format!(
+            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="4.4" stroke-linecap="round" opacity="0.85"/><path d="M5 10 C 19 2, 35 18, 51 9" fill="none" stroke="{color_hex}" stroke-width="1.3" opacity="0.4"/>"#
+        ),
+        BrushStyle::Crayon => format!(
+            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="4.2" stroke-dasharray="2.4 1.2 1.2 1.2" stroke-linecap="round" opacity="0.88"/>"#
+        ),
+        BrushStyle::Marker => format!(
+            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="5.2" stroke-linecap="butt" opacity="0.58"/>"#
+        ),
+        BrushStyle::NaturalPencil => format!(
+            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="1.8" stroke-dasharray="3 0.9 1.6 0.8" stroke-linecap="round" opacity="0.82"/>"#
+        ),
+        BrushStyle::Watercolor => format!(
+            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="5.8" stroke-linecap="round" opacity="0.32"/><path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="2.6" stroke-linecap="round" opacity="0.62"/>"#
+        ),
+    };
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 20">{stroke_svg}</svg>"#
+    );
+    let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("valid preview size");
+    if let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()) {
+        let sx = w as f32 / tree.size().width();
+        let sy = h as f32 / tree.size().height();
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(sx, sy),
+            &mut pixmap.as_mut(),
+        );
+    }
+    let bytes = glib::Bytes::from(pixmap.data());
+    gdk::MemoryTexture::new(
+        w as i32,
+        h as i32,
+        gdk::MemoryFormat::R8g8b8a8Premultiplied,
+        &bytes,
+        (w * 4) as usize,
     )
 }

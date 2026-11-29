@@ -26,6 +26,8 @@ use paint_cutout::object_select::{fast_local_object_mask, SamPoint};
 #[cfg(feature = "ai")]
 use paint_cutout::object_select::{decode_points_mobilesam, encode_image_mobilesam, SamEmbedding};
 
+use crate::config::{default_ai_providers, AiProviderConfig, AppConfig};
+
 enum DownloadMsg {
     Progress(i32),
     Done(Result<(), String>),
@@ -33,21 +35,39 @@ enum DownloadMsg {
 
 type RefreshFnSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
 
-/// Opens the Local AI Models manager dialog (shows cache status, disk usage, Download / Delete).
-pub fn open_models_manager_dialog(parent: &gtk::ApplicationWindow) {
+/// Opens the unified AI Hub dialog:
+/// - Tab 1: Local ONNX models (BiRefNet, MobileSAM, LaMa — 100% offline & free).
+/// - Tab 2: External Providers & MCP (optional Ollama, Claude, ChatGPT, Grok, MCP servers).
+pub fn open_models_manager_dialog(
+    parent: &gtk::ApplicationWindow,
+    config: Rc<RefCell<AppConfig>>,
+) {
     let dlg = gtk::Window::builder()
-        .title(tr("Local AI models"))
+        .title(tr("AI Hub"))
         .transient_for(parent)
         .modal(true)
-        .default_width(540)
+        .default_width(600)
+        .default_height(520)
         .resizable(true)
         .build();
 
-    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    vbox.set_margin_top(16);
-    vbox.set_margin_bottom(16);
-    vbox.set_margin_start(18);
-    vbox.set_margin_end(18);
+    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    vbox.set_margin_top(14);
+    vbox.set_margin_bottom(14);
+    vbox.set_margin_start(16);
+    vbox.set_margin_end(16);
+
+    let stack = gtk::Stack::new();
+    stack.set_vexpand(true);
+    let switcher = gtk::StackSwitcher::new();
+    switcher.set_stack(Some(&stack));
+    switcher.set_halign(gtk::Align::Center);
+    vbox.append(&switcher);
+    vbox.append(&stack);
+
+    // ======================= TAB 1: LOCAL ONNX MODELS =======================
+    let local_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    local_box.set_margin_top(6);
 
     let intro = gtk::Label::new(Some(&tr(
         "All models run 100% locally on this computer.",
@@ -55,15 +75,19 @@ pub fn open_models_manager_dialog(parent: &gtk::ApplicationWindow) {
     intro.set_xalign(0.0);
     intro.set_wrap(true);
     intro.add_css_class("dim-label");
-    vbox.append(&intro);
+    local_box.append(&intro);
 
     let rows_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    vbox.append(&rows_box);
+    let local_scroll = gtk::ScrolledWindow::new();
+    local_scroll.set_vexpand(true);
+    local_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+    local_scroll.set_child(Some(&rows_box));
+    local_box.append(&local_scroll);
 
     let total_lbl = gtk::Label::new(None);
     total_lbl.set_xalign(0.0);
     total_lbl.add_css_class("dim-label");
-    vbox.append(&total_lbl);
+    local_box.append(&total_lbl);
 
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let refresh_fn: RefreshFnSlot = Rc::new(RefCell::new(None));
@@ -85,7 +109,7 @@ pub fn open_models_manager_dialog(parent: &gtk::ApplicationWindow) {
 
             for group in ModelGroup::ALL {
                 let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
-                card.add_css_class("about-card");
+                card.add_css_class("ai-hub-card");
 
                 let top_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
                 let info_col = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -209,11 +233,136 @@ pub fn open_models_manager_dialog(parent: &gtk::ApplicationWindow) {
         *refresh_fn.borrow_mut() = Some(rebuild.clone());
         rebuild();
     }
+    stack.add_titled(&local_box, Some("local"), &tr("Local models"));
+
+    // ======================= TAB 2: EXTERNAL PROVIDERS & MCP =======================
+    let ext_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    ext_box.set_margin_top(6);
+
+    let ext_intro = gtk::Label::new(Some(&tr(
+        "Configure external providers (Ollama, OpenAI, Claude, Grok) or local MCP servers for optional integrations. No account or paid service is required.",
+    )));
+    ext_intro.set_xalign(0.0);
+    ext_intro.set_wrap(true);
+    ext_intro.add_css_class("dim-label");
+    ext_box.append(&ext_intro);
+
+    let providers_list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    let providers_init: Vec<AiProviderConfig> = {
+        let mut cfg = config.borrow_mut();
+        if cfg.ai_providers.is_empty() {
+            cfg.ai_providers = default_ai_providers();
+        }
+        cfg.ai_providers.clone()
+    };
+
+    type ProviderFieldWidgets = (
+        AiProviderConfig,
+        gtk::Switch,
+        gtk::Entry,
+        gtk::Entry,
+        gtk::PasswordEntry,
+    );
+    let mut field_handles: Vec<ProviderFieldWidgets> = Vec::with_capacity(providers_init.len());
+
+    for prov in providers_init {
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        card.add_css_class("ai-hub-card");
+
+        let hdr = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let name_lbl = gtk::Label::new(Some(&prov.name));
+        name_lbl.set_xalign(0.0);
+        name_lbl.set_hexpand(true);
+        name_lbl.add_css_class("heading");
+        let sw = gtk::Switch::new();
+        sw.set_active(prov.enabled);
+        sw.set_valign(gtk::Align::Center);
+        hdr.append(&name_lbl);
+        hdr.append(&sw);
+        card.append(&hdr);
+
+        let grid = gtk::Grid::new();
+        grid.set_row_spacing(5);
+        grid.set_column_spacing(8);
+
+        let ep_lbl = gtk::Label::new(Some(&tr("Endpoint / Command")));
+        ep_lbl.set_xalign(0.0);
+        ep_lbl.add_css_class("dim-label");
+        let ep_entry = gtk::Entry::new();
+        ep_entry.set_text(&prov.endpoint);
+        ep_entry.set_hexpand(true);
+
+        let mod_lbl = gtk::Label::new(Some(&tr("Model")));
+        mod_lbl.set_xalign(0.0);
+        mod_lbl.add_css_class("dim-label");
+        let mod_entry = gtk::Entry::new();
+        mod_entry.set_text(&prov.model);
+        mod_entry.set_hexpand(true);
+
+        let key_lbl = gtk::Label::new(Some(&tr("API key (optional)")));
+        key_lbl.set_xalign(0.0);
+        key_lbl.add_css_class("dim-label");
+        let key_entry = gtk::PasswordEntry::new();
+        key_entry.set_show_peek_icon(true);
+        key_entry.set_text(&prov.api_key);
+        key_entry.set_hexpand(true);
+
+        grid.attach(&ep_lbl, 0, 0, 1, 1);
+        grid.attach(&ep_entry, 1, 0, 1, 1);
+        grid.attach(&mod_lbl, 0, 1, 1, 1);
+        grid.attach(&mod_entry, 1, 1, 1, 1);
+        grid.attach(&key_lbl, 0, 2, 1, 1);
+        grid.attach(&key_entry, 1, 2, 1, 1);
+        card.append(&grid);
+
+        providers_list.append(&card);
+        field_handles.push((prov, sw, ep_entry, mod_entry, key_entry));
+    }
+
+    let ext_scroll = gtk::ScrolledWindow::new();
+    ext_scroll.set_vexpand(true);
+    ext_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+    ext_scroll.set_child(Some(&providers_list));
+    ext_box.append(&ext_scroll);
+
+    let ext_footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let saved_lbl = gtk::Label::new(None);
+    saved_lbl.set_xalign(0.0);
+    saved_lbl.set_hexpand(true);
+    saved_lbl.add_css_class("dim-label");
+    let save_cfg_btn = gtk::Button::with_label(&tr("Save settings"));
+    save_cfg_btn.add_css_class("suggested-action");
+    {
+        let cfg_c = config.clone();
+        let sl = saved_lbl.clone();
+        save_cfg_btn.connect_clicked(move |_| {
+            let updated: Vec<AiProviderConfig> = field_handles
+                .iter()
+                .map(|(base, sw, ep, md, ky)| AiProviderConfig {
+                    id: base.id.clone(),
+                    name: base.name.clone(),
+                    kind: base.kind.clone(),
+                    endpoint: ep.text().trim().to_string(),
+                    model: md.text().trim().to_string(),
+                    api_key: ky.text().trim().to_string(),
+                    enabled: sw.is_active(),
+                })
+                .collect();
+            let mut cfg = cfg_c.borrow_mut();
+            cfg.ai_providers = updated;
+            cfg.save();
+            sl.set_text(&tr("Settings saved."));
+        });
+    }
+    ext_footer.append(&saved_lbl);
+    ext_footer.append(&save_cfg_btn);
+    ext_box.append(&ext_footer);
+
+    stack.add_titled(&ext_box, Some("external"), &tr("External providers & MCP"));
 
     let close_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     close_row.set_halign(gtk::Align::End);
     let close_btn = gtk::Button::with_label(&tr("Close"));
-    close_btn.add_css_class("suggested-action");
     {
         let d = dlg.clone();
         let cf = cancel_flag.clone();

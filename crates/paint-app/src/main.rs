@@ -1,4 +1,5 @@
 mod ai_dialogs;
+mod canvas_overlays;
 mod canvas_widget;
 mod color_dialog;
 mod config;
@@ -127,6 +128,8 @@ fn main() {
         .find(|w| w[0] == "--screenshot")
         .map(|w| PathBuf::from(&w[1]));
     let screenshot_layers = args.iter().any(|a| a == "--screenshot-layers");
+    let screenshot_menu = args.iter().any(|a| a == "--screenshot-menu");
+    let screenshot_text = args.iter().any(|a| a == "--screenshot-text");
 
     let initial_file = args
         .iter()
@@ -153,9 +156,18 @@ fn main() {
                 win.ribbon.layers_btn.set_active(true);
                 win.sync_ui_state();
             }
+            if screenshot_text {
+                win.set_tool(Tool::Text, false);
+            }
+            if screenshot_menu {
+                let fp = win.view_pop.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(320), move || {
+                    fp.popup();
+                });
+            }
             let win_c = win.clone();
             let w = win.window.clone();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(750), move || {
                 let paintable = gtk::WidgetPaintable::new(Some(&w));
                 let width = w.width().max(1);
                 let height = w.height().max(1);

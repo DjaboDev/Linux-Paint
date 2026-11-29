@@ -149,6 +149,7 @@ type ChangeCbSlot = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 type PointerCbSlot = Rc<RefCell<Option<Box<dyn Fn(Option<(i32, i32)>)>>>>;
 type ZoomCbSlot = Rc<RefCell<Option<Box<dyn Fn(i32)>>>>;
 type PickCbSlot = Rc<RefCell<Option<Box<dyn Fn(Rgba, bool)>>>>;
+type ContextMenuCbSlot = Rc<RefCell<Option<Box<dyn Fn(f64, f64)>>>>;
 
 /// Interactive canvas workspace with synchronized rulers, zoom-to-pointer, resize handles,
 /// and Pango/Cairo interactive text overlay.
@@ -169,6 +170,7 @@ pub struct CanvasWorkspace {
     on_pointer: PointerCbSlot,
     on_zoom: ZoomCbSlot,
     on_pick: PickCbSlot,
+    on_context_menu: ContextMenuCbSlot,
     last_shift: Rc<Cell<bool>>,
     last_hover_widget: Rc<Cell<(f64, f64)>>,
 }
@@ -180,6 +182,7 @@ impl CanvasWorkspace {
         let on_pointer: PointerCbSlot = Rc::new(RefCell::new(None));
         let on_zoom: ZoomCbSlot = Rc::new(RefCell::new(None));
         let on_pick: PickCbSlot = Rc::new(RefCell::new(None));
+        let on_context_menu: ContextMenuCbSlot = Rc::new(RefCell::new(None));
         let last_shift = Rc::new(Cell::new(false));
         let last_hover_widget = Rc::new(Cell::new((MARGIN, MARGIN)));
 
@@ -306,6 +309,7 @@ impl CanvasWorkspace {
             on_pointer,
             on_zoom,
             on_pick,
+            on_context_menu,
             last_shift,
             last_hover_widget,
         };
@@ -351,6 +355,10 @@ impl CanvasWorkspace {
 
     pub fn connect_pick<F: Fn(Rgba, bool) + 'static>(&self, f: F) {
         *self.on_pick.borrow_mut() = Some(Box::new(f));
+    }
+
+    pub fn connect_context_menu<F: Fn(f64, f64) + 'static>(&self, f: F) {
+        *self.on_context_menu.borrow_mut() = Some(Box::new(f));
     }
 
     fn emit_change(&self) {
@@ -1110,6 +1118,23 @@ impl CanvasWorkspace {
 
             let origin = ws_press.sheet_origin();
             let mut st = ws_press.state.borrow_mut();
+
+            // 0. Right-click context menu on Select tool or inside an active selection (matches Windows 11 Paint)
+            if right {
+                let pt = widget_to_doc(&st, origin, x, y);
+                let in_sel = st
+                    .doc
+                    .selection
+                    .as_ref()
+                    .is_some_and(|s| !s.is_empty() && s.bounds.contains(pt.0, pt.1));
+                if st.doc.tool == Tool::Select || in_sel {
+                    drop(st);
+                    if let Some(cb) = ws_press.on_context_menu.borrow().as_ref() {
+                        cb(x, y);
+                    }
+                    return;
+                }
+            }
 
             // 1. Check active selection resize handles first
             if !right

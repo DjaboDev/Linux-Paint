@@ -5,48 +5,116 @@ use gtk::prelude::*;
 
 use crate::config::ThemeMode;
 
-/// Shared Fluent Dark & Light CSS inspired by Windows 11 MS Paint.
-/// Automatically switches between Fluent Dark and Fluent Light following System/Dark/Light mode.
+/// Shared compact Fluent layout CSS matched pixel-for-pixel to MS Paint 2026 (Windows 11).
+/// Total top chrome targets ~124-130 px (titlebar ~28 + menubar ~26 + ribbon ~74) and statusbar ~26 px.
 const BASE_CSS: &str = r#"
-.paint-headerbar {
-    min-height: 36px;
-    padding: 0 8px;
+headerbar.paint-headerbar {
+    min-height: 26px;
+    padding: 0 6px;
     box-shadow: none;
-    border-bottom: none;
+    border: none;
+}
+
+headerbar.paint-headerbar windowcontrols > button {
+    min-height: 22px;
+    min-width: 24px;
+    padding: 0 4px;
 }
 
 .paint-title-text {
-    font-size: 12.5px;
-    font-weight: 500;
-}
-
-.paint-menubar {
-    padding: 2px 10px 3px 10px;
-    min-height: 32px;
-}
-
-.paint-menu-btn,
-.paint-menu-btn > button {
-    padding: 3px 10px;
-    min-height: 26px;
-    border-radius: 5px;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 400;
 }
 
-.paint-quick-btn {
-    padding: 4px 7px;
+.paint-menubar {
+    padding: 1px 6px 2px 6px;
     min-height: 26px;
-    min-width: 28px;
-    border-radius: 5px;
 }
 
-.ribbon-bar {
+/* CRITICAL: Reset outer GtkMenuButton wrapper so only the inner button draws hover/active fill */
+menubutton.paint-menu-btn,
+menubutton.paint-quick-btn,
+menubutton.ribbon-small-btn,
+menubutton.ribbon-arrow-btn,
+menubutton.ribbon-split-arrow,
+menubutton.ribbon-tool-btn,
+menubutton.status-zoom-btn {
+    background: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+    min-height: 0;
+    min-width: 0;
+}
+
+menubutton.paint-menu-btn > button {
+    padding: 2px 9px;
+    min-height: 24px;
+    min-width: 0;
+    border-radius: 4px;
+    font-size: 12.5px;
+    font-weight: 400;
+    border: none;
+    box-shadow: none;
+    background-image: none;
+}
+
+button.paint-quick-btn,
+menubutton.paint-quick-btn > button {
     padding: 2px 6px;
+    min-height: 24px;
+    min-width: 26px;
+    border-radius: 4px;
+    border: none;
+    box-shadow: none;
+    background-image: none;
+}
+
+/* Windows 11 Fluent Popover Menus (no GNOME arrow beak, crisp card elevation) */
+popover.fluent-menu > contents {
+    padding: 4px;
+    border-radius: 8px;
+    background-image: none;
+}
+
+.fluent-menu-item {
+    padding: 4px 10px;
+    min-height: 26px;
+    border-radius: 5px;
+    font-size: 12.5px;
+    font-weight: 400;
+    border: none;
+    box-shadow: none;
+    background-image: none;
+}
+
+.fluent-menu-header {
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.65;
+    padding: 4px 10px 2px 10px;
+}
+
+.fluent-menu-shortcut {
+    font-size: 11px;
+    opacity: 0.58;
+    margin-left: 16px;
+}
+
+.fluent-menu-sep {
+    margin: 3px 6px;
+    min-height: 1px;
+}
+
+/* ======================= COMPACT 2026 FLUENT RIBBON ======================= */
+.ribbon-bar {
+    padding: 2px 4px 1px 4px;
 }
 
 .ribbon-group {
-    padding: 4px 10px 3px 10px;
+    padding: 2px 7px 1px 7px;
 }
 
 .ribbon-group:last-child {
@@ -54,119 +122,285 @@ const BASE_CSS: &str = r#"
 }
 
 .ribbon-group-caption {
-    font-size: 10.5px;
-    opacity: 0.72;
-    margin-top: 3px;
+    font-size: 10px;
+    opacity: 0.68;
+    margin-top: 1px;
 }
 
-.ribbon-small-btn,
-.ribbon-small-btn > button {
-    padding: 2px 7px;
-    min-height: 24px;
-    min-width: 24px;
-    border-radius: 5px;
-    font-size: 12px;
-}
-
-.ribbon-arrow-btn,
-.ribbon-arrow-btn > button {
-    padding: 0 4px;
-    min-height: 15px;
-    min-width: 26px;
+button.ribbon-small-btn,
+menubutton.ribbon-small-btn > button {
+    padding: 1px 5px;
+    min-height: 22px;
+    min-width: 22px;
     border-radius: 4px;
-}
-
-.ribbon-tool-btn {
-    padding: 3px;
-    min-width: 26px;
-    min-height: 26px;
-    border-radius: 6px;
-}
-
-.ribbon-tool-btn-lg {
-    padding: 5px;
-    min-width: 30px;
-    min-height: 30px;
-    border-radius: 6px;
-}
-
-.ribbon-icon-split {
-    padding: 4px 8px;
-    min-width: 42px;
-    min-height: 36px;
-    border-radius: 6px;
-}
-
-.ribbon-large-btn,
-.ribbon-large-btn > button {
-    padding: 5px 10px;
-    min-height: 54px;
-    min-width: 48px;
-    border-radius: 7px;
     font-size: 11.5px;
+    border: none;
+    box-shadow: none;
+    background-image: none;
 }
 
-.fluent-layers-btn {
-    padding: 6px 12px;
-    min-width: 44px;
-    min-height: 44px;
-    border-radius: 8px;
+menubutton.ribbon-arrow-btn > button,
+menubutton.ribbon-split-arrow > button {
+    padding: 0 4px;
+    min-height: 13px;
+    min-width: 22px;
+    border-radius: 3px;
+    border: none;
+    box-shadow: none;
+    background-image: none;
+}
+
+button.ribbon-tool-btn,
+togglebutton.ribbon-tool-btn,
+menubutton.ribbon-tool-btn > button {
+    padding: 2px;
+    min-width: 26px;
+    min-height: 23px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    box-shadow: none;
+    background-image: none;
+}
+
+button.ribbon-icon-split,
+togglebutton.ribbon-icon-split {
+    padding: 3px 6px;
+    min-width: 30px;
+    min-height: 28px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    box-shadow: none;
+    background-image: none;
+}
+
+togglebutton.fluent-layers-btn,
+menubutton.fluent-ai-btn > button {
+    padding: 4px 8px;
+    min-width: 34px;
+    min-height: 36px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    box-shadow: none;
+    background-image: none;
+}
+
+menubutton.fluent-ai-btn {
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+}
+
+/* Inline 6x3 Shapes Gallery (authentic MS Paint 2026 box) */
+.shapes-gallery-box {
+    border-radius: 5px;
+    padding: 2px 3px;
+}
+
+togglebutton.shape-mini-btn,
+togglebutton.flat.shape-mini-btn {
+    padding: 0;
+    margin: 0;
+    min-width: 20px;
+    min-height: 17px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    box-shadow: none;
+    background-image: none;
+}
+
+/* Compact Circular Color Palette */
+.color-circle-slot {
+    padding: 1px;
+    min-width: 24px;
+    min-height: 24px;
+    border-radius: 999px;
+    border: 1.5px solid transparent;
+    box-shadow: none;
+    background-image: none;
 }
 
 .swatch-circle-btn {
-    padding: 2px;
-    min-width: 22px;
-    min-height: 22px;
+    padding: 1px;
+    min-width: 17px;
+    min-height: 17px;
     border-radius: 999px;
-    border: 1.5px solid transparent;
+    border: 1px solid transparent;
+    box-shadow: none;
+    background-image: none;
 }
 
-.color-circle-slot {
-    padding: 2px;
-    min-width: 30px;
-    min-height: 30px;
-    border-radius: 999px;
-    border: 2px solid transparent;
+button.ribbon-collapse-btn {
+    padding: 2px 4px;
+    min-width: 18px;
+    min-height: 18px;
+    border-radius: 4px;
+    border: none;
+    box-shadow: none;
+    background-image: none;
 }
 
-.statusbar {
-    padding: 2px 12px;
-    min-height: 30px;
-    font-size: 11.5px;
+.ribbon-reveal-strip {
+    min-height: 18px;
+    padding: 0 8px;
 }
 
-.statusbar button {
-    min-height: 22px;
+/* ======================= LEFT VERTICAL FLOATING SLIDERS ======================= */
+.left-slider-pill {
+    border-radius: 8px;
+    padding: 7px 4px;
+    margin: 10px 0 10px 10px;
+}
+
+scale.left-slider-scale {
+    min-height: 112px;
     min-width: 22px;
-    padding: 0 5px;
+    padding: 2px 0;
+}
+
+scale.left-slider-scale trough {
+    min-width: 3px;
+    border-radius: 999px;
+}
+
+scale.left-slider-scale highlight {
+    min-width: 3px;
+    border-radius: 999px;
+}
+
+scale.left-slider-scale slider {
+    min-width: 12px;
+    min-height: 12px;
+    border-radius: 999px;
+    margin: -5px;
+}
+
+.left-slider-badge {
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 2px 6px;
     border-radius: 5px;
 }
 
-.fluent-zoom-scale trough {
-    min-height: 4px;
-    border-radius: 999px;
+/* ======================= FLOATING CONTEXTUAL TEXT PILL ======================= */
+.text-floating-pill {
+    border-radius: 8px;
+    padding: 4px 8px;
+    margin-top: 8px;
 }
 
-.fluent-zoom-scale highlight {
-    border-radius: 999px;
+/* ======================= FLOATING THUMBNAIL OVERVIEW ======================= */
+.thumbnail-floating-card {
+    border-radius: 8px;
+    padding: 6px;
+    margin: 12px;
 }
 
-.fluent-zoom-scale slider {
-    min-width: 14px;
-    min-height: 14px;
-    border-radius: 999px;
-    margin: -5px 0;
+.thumbnail-header-lbl {
+    font-size: 10.5px;
+    font-weight: 500;
+    opacity: 0.78;
 }
 
-.resize-badge {
-    padding: 3px 10px;
+/* ======================= SLIM FLOATING LAYERS CARD ======================= */
+.layers-floating-card {
+    border-radius: 8px;
+    padding: 6px 5px;
+    margin: 10px 10px 10px 4px;
+}
+
+.layers-add-btn {
+    min-width: 26px;
+    min-height: 26px;
+    border-radius: 999px;
+    padding: 2px;
+}
+
+.layer-card-btn {
     border-radius: 6px;
+    padding: 2px;
+    border: 2px solid transparent;
+    background-image: none;
+    box-shadow: none;
+}
+
+.layer-thumb {
+    border-radius: 4px;
+}
+
+.layer-card-menu-btn {
+    padding: 1px;
+    min-width: 16px;
+    min-height: 16px;
+    border-radius: 4px;
+    background-color: rgba(24, 24, 24, 0.65);
+    color: #f2f2f2;
+}
+
+.layer-card-menu-btn:hover {
+    background-color: rgba(24, 24, 24, 0.90);
+}
+
+.layer-bg-tile-btn {
+    border-radius: 6px;
+    padding: 2px;
+    border: 1px solid transparent;
+}
+
+/* ======================= COMPACT STATUS BAR ======================= */
+.statusbar {
+    padding: 1px 10px;
+    min-height: 26px;
+    font-size: 11.5px;
+}
+
+menubutton.status-zoom-btn > button {
+    padding: 1px 6px;
+    min-height: 20px;
+    min-width: 48px;
+    border-radius: 4px;
+    font-size: 11.5px;
+    border: 1px solid transparent;
+    box-shadow: none;
+    background-image: none;
+}
+
+scale.fluent-zoom-scale {
+    padding: 0 4px;
+    min-height: 18px;
+}
+
+scale.fluent-zoom-scale trough {
+    min-height: 3px;
+    border-radius: 999px;
+}
+
+scale.fluent-zoom-scale highlight {
+    min-height: 3px;
+    border-radius: 999px;
+}
+
+scale.fluent-zoom-scale slider {
+    min-width: 11px;
+    min-height: 11px;
+    border-radius: 999px;
+    margin: -4px 0;
+}
+
+/* ======================= CANVAS OVERLAYS & DIALOGS ======================= */
+.resize-badge {
+    font-size: 11.5px;
     font-weight: 600;
-    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background-color: rgba(24, 24, 24, 0.90);
+    color: #ffffff;
+    border: 1px solid rgba(96, 205, 255, 0.45);
 }
 
 .text-overlay-box {
     border: 1.5px dashed #60cdff;
+    background: transparent;
     border-radius: 2px;
     padding: 0;
 }
@@ -199,124 +433,147 @@ textview.paint-text-view > text {
     box-shadow: none;
 }
 
-.layers-floating-card {
-    border-radius: 10px;
-    padding: 8px 6px;
-    margin: 14px 14px 14px 6px;
-}
-
-.layers-add-btn {
-    min-width: 30px;
-    min-height: 30px;
-    border-radius: 999px;
-    padding: 2px;
-}
-
-.layer-card-btn {
-    border-radius: 8px;
-    padding: 3px;
-    border: 2px solid transparent;
-}
-
-.layer-thumb {
-    border-radius: 5px;
-}
-
-.layer-card-badge {
-    font-size: 10px;
-    opacity: 0.78;
-}
-
-.layer-card-menu-btn {
-    padding: 2px;
-    min-width: 18px;
-    min-height: 18px;
-    border-radius: 5px;
-    background-color: rgba(24, 27, 34, 0.62);
-    color: #f0f4fa;
-}
-
-.layer-card-menu-btn:hover {
-    background-color: rgba(24, 27, 34, 0.88);
-}
-
 .about-title {
-    font-size: 22px;
-    font-weight: 800;
-}
-
-.about-badge {
-    border-radius: 999px;
-    padding: 2px 10px;
-    font-size: 11.5px;
+    font-size: 20px;
     font-weight: 700;
 }
 
+.about-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 9px;
+    border-radius: 999px;
+}
+
 .about-card {
-    border-radius: 10px;
+    border-radius: 8px;
     padding: 12px 14px;
+}
+
+.ai-hub-card {
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+
+.resize-link-btn {
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: 6px;
+    padding: 4px;
 }
 "#;
 
+/// Official Microsoft Paint 2026 Dark Mode neutral charcoal palette (sampled directly from `Town - Paint`):
+/// Header/Menu/Workspace/Statusbar #1f1f1f | Ribbon #262626 | Floating Cards & Menus #2c2c2c | Accent #60cdff.
 const FLUENT_DARK_CSS: &str = r#"
 window.paint-window {
-    background-color: #1c1f26;
-    color: #f3f4f6;
+    background-color: #1f1f1f;
+    color: #f3f3f3;
 }
 
-.paint-headerbar,
-.paint-menubar {
-    background-color: #20232a;
-    color: #eef1f6;
+headerbar.paint-headerbar {
+    background-color: #1f1f1f;
+    color: #e6e6e6;
 }
 
 .paint-menubar {
+    background-color: #1f1f1f;
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.ribbon-bar {
-    background-color: #272b33;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    color: #eef1f6;
+menubutton.paint-menu-btn > button {
+    color: #eaeaea;
+    background-color: transparent;
 }
 
-.ribbon-group {
-    border-right: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.paint-menu-btn:hover,
-.paint-menu-btn > button:hover,
-.paint-quick-btn:hover,
-.ribbon-tool-btn:hover,
-.ribbon-tool-btn-lg:hover,
-.ribbon-icon-split:hover,
-.ribbon-large-btn:hover,
-.ribbon-large-btn > button:hover,
-.ribbon-small-btn:hover,
-.ribbon-small-btn > button:hover,
-.ribbon-arrow-btn:hover,
-.ribbon-arrow-btn > button:hover,
-.fluent-layers-btn:hover {
+menubutton.paint-menu-btn > button:hover,
+menubutton.paint-menu-btn > button:checked,
+button.paint-quick-btn:hover,
+menubutton.paint-quick-btn > button:hover,
+menubutton.paint-quick-btn > button:checked {
     background-color: rgba(255, 255, 255, 0.08);
 }
 
-.ribbon-tool-btn:checked,
-.ribbon-tool-btn-lg:checked,
-.ribbon-icon-split:checked,
-.ribbon-large-btn:checked,
-.ribbon-large-btn > button:checked {
-    background-color: rgba(96, 205, 255, 0.16);
-    box-shadow: inset 0 0 0 1px rgba(96, 205, 255, 0.72);
+popover.fluent-menu > contents {
+    background-color: #2c2c2c;
+    color: #f3f3f3;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
 }
 
-.fluent-layers-btn {
-    border: 1px solid rgba(255, 255, 255, 0.10);
+.fluent-menu-item {
+    color: #f0f0f0;
+    background-color: transparent;
+}
+
+.fluent-menu-item:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.fluent-menu-sep {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.ribbon-bar {
+    background-color: #262626;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ribbon-group {
+    border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ribbon-group-caption {
+    color: #c8c8c8;
+}
+
+.ribbon-reveal-strip {
+    background-color: #262626;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+button.ribbon-tool-btn:hover,
+togglebutton.ribbon-tool-btn:hover,
+menubutton.ribbon-tool-btn > button:hover,
+button.ribbon-icon-split:hover,
+togglebutton.ribbon-icon-split:hover,
+button.ribbon-small-btn:hover,
+menubutton.ribbon-small-btn > button:hover,
+menubutton.ribbon-arrow-btn > button:hover,
+menubutton.ribbon-split-arrow > button:hover,
+togglebutton.fluent-layers-btn:hover,
+menubutton.fluent-ai-btn > button:hover,
+togglebutton.shape-mini-btn:hover,
+button.ribbon-collapse-btn:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+togglebutton.ribbon-tool-btn:checked,
+togglebutton.flat.ribbon-tool-btn:checked,
+togglebutton.ribbon-icon-split:checked,
+togglebutton.flat.ribbon-icon-split:checked,
+togglebutton.fluent-layers-btn:checked,
+togglebutton.flat.fluent-layers-btn:checked,
+togglebutton.shape-mini-btn:checked,
+togglebutton.flat.shape-mini-btn:checked,
+togglebutton.flat.ribbon-small-btn:checked {
+    background-color: rgba(96, 205, 255, 0.16);
+    border: 1px solid rgba(96, 205, 255, 0.65);
+    color: #ffffff;
+}
+
+.shapes-gallery-box {
     background-color: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.fluent-layers-btn:checked {
-    background-color: rgba(96, 205, 255, 0.16);
-    border-color: #60cdff;
+.color-circle-slot {
+    border-color: rgba(255, 255, 255, 0.24);
+    background-color: transparent;
+}
+
+.color-circle-slot:hover {
+    border-color: rgba(255, 255, 255, 0.55);
 }
 
 .color-circle-slot:checked {
@@ -325,137 +582,225 @@ window.paint-window {
 }
 
 .swatch-circle-btn:hover {
-    border-color: rgba(255, 255, 255, 0.55);
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: rgba(255, 255, 255, 0.45);
 }
 
 .workspace-bg {
-    background-color: #1c1f26;
+    background-color: #1f1f1f;
 }
 
-.statusbar {
-    background-color: #20232a;
-    border-top: 1px solid rgba(255, 255, 255, 0.07);
-    color: #c8ceda;
-}
-
-.fluent-zoom-scale trough {
-    background-color: rgba(255, 255, 255, 0.16);
-}
-
-.fluent-zoom-scale highlight {
-    background-color: #60cdff;
-}
-
-.fluent-zoom-scale slider {
-    background-color: #60cdff;
-    border: 2px solid #2b303b;
-}
-
-.resize-badge {
-    background-color: #60cdff;
-    color: #0e141b;
-}
-
+.left-slider-pill,
+.text-floating-pill,
+.thumbnail-floating-card,
 .layers-floating-card {
-    background-color: #252932;
+    background-color: #2c2c2c;
     border: 1px solid rgba(255, 255, 255, 0.09);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+
+.left-slider-badge {
+    background-color: #383838;
+    color: #f3f3f3;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+scale.left-slider-scale > contents > trough,
+scale.fluent-zoom-scale > contents > trough {
+    background-color: rgba(255, 255, 255, 0.22);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+scale.left-slider-scale > contents > trough > highlight,
+scale.fluent-zoom-scale > contents > trough > highlight {
+    background-color: #60cdff;
+    background-image: none;
+    border: none;
+}
+
+scale.left-slider-scale > contents > trough > slider,
+scale.fluent-zoom-scale > contents > trough > slider {
+    background-color: #60cdff;
+    background-image: none;
+    border: 2px solid #2c2c2c;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
 }
 
 .layers-add-btn {
     background-color: rgba(255, 255, 255, 0.06);
     border: 1px solid rgba(255, 255, 255, 0.10);
+    color: #f0f0f0;
 }
 
 .layers-add-btn:hover {
-    background-color: rgba(96, 205, 255, 0.16);
-    border-color: rgba(96, 205, 255, 0.6);
+    background-color: rgba(255, 255, 255, 0.13);
 }
 
 .layer-card-btn {
     background-color: rgba(255, 255, 255, 0.03);
+    border-color: rgba(255, 255, 255, 0.08);
 }
 
 .layer-card-btn:hover {
-    background-color: rgba(255, 255, 255, 0.08);
+    background-color: rgba(255, 255, 255, 0.07);
 }
 
 .layer-card-active {
     border-color: #60cdff;
-    background-color: rgba(96, 205, 255, 0.14);
+    background-color: rgba(96, 205, 255, 0.10);
+}
+
+.layer-bg-tile-btn {
+    background-color: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.12);
+}
+
+.layer-bg-tile-btn:hover {
+    border-color: rgba(255, 255, 255, 0.35);
+}
+
+.statusbar {
+    background-color: #1f1f1f;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    color: #cfcfcf;
+}
+
+menubutton.status-zoom-btn > button {
+    background-color: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #e6e6e6;
+}
+
+menubutton.status-zoom-btn > button:hover {
+    background-color: rgba(255, 255, 255, 0.10);
 }
 
 .about-badge {
-    background-color: rgba(96, 205, 255, 0.18);
-    color: #8ee0ff;
-    border: 1px solid rgba(96, 205, 255, 0.50);
+    background-color: rgba(96, 205, 255, 0.16);
+    color: #60cdff;
+    border: 1px solid rgba(96, 205, 255, 0.42);
 }
 
-.about-card {
+.about-card,
+.ai-hub-card {
     background-color: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.08);
 }
 "#;
 
+/// Official Microsoft Paint 2026 Light Mode Mica palette (sampled from reference videos):
+/// Header/Menu/Statusbar #f3f3f3 | Ribbon #fafafa | Workspace #eef2f6 | Floating Cards #ffffff | Accent #0067c0.
 const FLUENT_LIGHT_CSS: &str = r#"
 window.paint-window {
-    background-color: #eaedf3;
-    color: #1a1d24;
+    background-color: #f3f3f3;
+    color: #1f1f1f;
 }
 
-.paint-headerbar,
+headerbar.paint-headerbar {
+    background-color: #f3f3f3;
+    color: #1f1f1f;
+}
+
 .paint-menubar {
-    background-color: #f3f5f9;
-    color: #1a1d24;
+    background-color: #f3f3f3;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
 }
 
-.paint-menubar {
-    border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+menubutton.paint-menu-btn > button {
+    color: #1f1f1f;
+    background-color: transparent;
 }
 
-.ribbon-bar {
-    background-color: #f9fafc;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.09);
-    color: #1a1d24;
-}
-
-.ribbon-group {
-    border-right: 1px solid rgba(0, 0, 0, 0.09);
-}
-
-.paint-menu-btn:hover,
-.paint-menu-btn > button:hover,
-.paint-quick-btn:hover,
-.ribbon-tool-btn:hover,
-.ribbon-tool-btn-lg:hover,
-.ribbon-icon-split:hover,
-.ribbon-large-btn:hover,
-.ribbon-large-btn > button:hover,
-.ribbon-small-btn:hover,
-.ribbon-small-btn > button:hover,
-.ribbon-arrow-btn:hover,
-.ribbon-arrow-btn > button:hover,
-.fluent-layers-btn:hover {
+menubutton.paint-menu-btn > button:hover,
+menubutton.paint-menu-btn > button:checked,
+button.paint-quick-btn:hover,
+menubutton.paint-quick-btn > button:hover,
+menubutton.paint-quick-btn > button:checked {
     background-color: rgba(0, 0, 0, 0.06);
 }
 
-.ribbon-tool-btn:checked,
-.ribbon-tool-btn-lg:checked,
-.ribbon-icon-split:checked,
-.ribbon-large-btn:checked,
-.ribbon-large-btn > button:checked {
-    background-color: rgba(0, 103, 192, 0.12);
-    box-shadow: inset 0 0 0 1px rgba(0, 103, 192, 0.72);
+popover.fluent-menu > contents {
+    background-color: #ffffff;
+    color: #1f1f1f;
+    border: 1px solid rgba(0, 0, 0, 0.09);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 
-.fluent-layers-btn {
-    border: 1px solid rgba(0, 0, 0, 0.10);
+.fluent-menu-item {
+    color: #1f1f1f;
+    background-color: transparent;
+}
+
+.fluent-menu-item:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+}
+
+.fluent-menu-sep {
+    background-color: rgba(0, 0, 0, 0.08);
+}
+
+.ribbon-bar {
+    background-color: #fafafa;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+.ribbon-group {
+    border-right: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+.ribbon-group-caption {
+    color: #555555;
+}
+
+.ribbon-reveal-strip {
+    background-color: #fafafa;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+button.ribbon-tool-btn:hover,
+togglebutton.ribbon-tool-btn:hover,
+menubutton.ribbon-tool-btn > button:hover,
+button.ribbon-icon-split:hover,
+togglebutton.ribbon-icon-split:hover,
+button.ribbon-small-btn:hover,
+menubutton.ribbon-small-btn > button:hover,
+menubutton.ribbon-arrow-btn > button:hover,
+menubutton.ribbon-split-arrow > button:hover,
+togglebutton.fluent-layers-btn:hover,
+menubutton.fluent-ai-btn > button:hover,
+togglebutton.shape-mini-btn:hover,
+button.ribbon-collapse-btn:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+}
+
+togglebutton.ribbon-tool-btn:checked,
+togglebutton.flat.ribbon-tool-btn:checked,
+togglebutton.ribbon-icon-split:checked,
+togglebutton.flat.ribbon-icon-split:checked,
+togglebutton.fluent-layers-btn:checked,
+togglebutton.flat.fluent-layers-btn:checked,
+togglebutton.shape-mini-btn:checked,
+togglebutton.flat.shape-mini-btn:checked,
+togglebutton.flat.ribbon-small-btn:checked {
+    background-color: rgba(0, 103, 192, 0.12);
+    border: 1px solid rgba(0, 103, 192, 0.58);
+    color: #005299;
+}
+
+.shapes-gallery-box {
     background-color: rgba(0, 0, 0, 0.02);
+    border: 1px solid rgba(0, 0, 0, 0.09);
 }
 
-.fluent-layers-btn:checked {
-    background-color: rgba(0, 103, 192, 0.12);
-    border-color: #0067c0;
+.color-circle-slot {
+    border-color: rgba(0, 0, 0, 0.22);
+    background-color: transparent;
+}
+
+.color-circle-slot:hover {
+    border-color: rgba(0, 0, 0, 0.45);
 }
 
 .color-circle-slot:checked {
@@ -464,64 +809,99 @@ window.paint-window {
 }
 
 .swatch-circle-btn:hover {
-    border-color: rgba(0, 0, 0, 0.45);
+    background-color: rgba(0, 0, 0, 0.08);
+    border-color: rgba(0, 0, 0, 0.32);
 }
 
 .workspace-bg {
-    background-color: #eaedf3;
+    background-color: #eef2f6;
 }
 
-.statusbar {
-    background-color: #f3f5f9;
-    border-top: 1px solid rgba(0, 0, 0, 0.08);
-    color: #3f4756;
-}
-
-.fluent-zoom-scale trough {
-    background-color: rgba(0, 0, 0, 0.16);
-}
-
-.fluent-zoom-scale highlight {
-    background-color: #0067c0;
-}
-
-.fluent-zoom-scale slider {
-    background-color: #0067c0;
-    border: 2px solid #ffffff;
-}
-
-.resize-badge {
-    background-color: #0067c0;
-    color: #ffffff;
-}
-
+.left-slider-pill,
+.text-floating-pill,
+.thumbnail-floating-card,
 .layers-floating-card {
     background-color: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.09);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.10);
+}
+
+.left-slider-badge {
+    background-color: #f3f3f3;
+    color: #1f1f1f;
     border: 1px solid rgba(0, 0, 0, 0.10);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+scale.left-slider-scale > contents > trough,
+scale.fluent-zoom-scale > contents > trough {
+    background-color: rgba(0, 0, 0, 0.18);
+    background-image: none;
+    border: none;
+    box-shadow: none;
+}
+
+scale.left-slider-scale > contents > trough > highlight,
+scale.fluent-zoom-scale > contents > trough > highlight {
+    background-color: #0067c0;
+    background-image: none;
+    border: none;
+}
+
+scale.left-slider-scale > contents > trough > slider,
+scale.fluent-zoom-scale > contents > trough > slider {
+    background-color: #0067c0;
+    background-image: none;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
 }
 
 .layers-add-btn {
     background-color: rgba(0, 0, 0, 0.04);
     border: 1px solid rgba(0, 0, 0, 0.10);
+    color: #1f1f1f;
 }
 
 .layers-add-btn:hover {
-    background-color: rgba(0, 103, 192, 0.10);
-    border-color: rgba(0, 103, 192, 0.55);
+    background-color: rgba(0, 0, 0, 0.08);
 }
 
 .layer-card-btn {
     background-color: rgba(0, 0, 0, 0.02);
+    border-color: rgba(0, 0, 0, 0.09);
 }
 
 .layer-card-btn:hover {
-    background-color: rgba(0, 0, 0, 0.06);
+    background-color: rgba(0, 0, 0, 0.05);
 }
 
 .layer-card-active {
     border-color: #0067c0;
-    background-color: rgba(0, 103, 192, 0.10);
+    background-color: rgba(0, 103, 192, 0.08);
+}
+
+.layer-bg-tile-btn {
+    background-color: rgba(0, 0, 0, 0.02);
+    border-color: rgba(0, 0, 0, 0.12);
+}
+
+.layer-bg-tile-btn:hover {
+    border-color: rgba(0, 0, 0, 0.35);
+}
+
+.statusbar {
+    background-color: #f3f3f3;
+    border-top: 1px solid rgba(0, 0, 0, 0.07);
+    color: #444444;
+}
+
+menubutton.status-zoom-btn > button {
+    background-color: #ffffff;
+    border-color: rgba(0, 0, 0, 0.10);
+    color: #1f1f1f;
+}
+
+menubutton.status-zoom-btn > button:hover {
+    background-color: rgba(0, 0, 0, 0.04);
 }
 
 .about-badge {
@@ -530,7 +910,8 @@ window.paint-window {
     border: 1px solid rgba(0, 103, 192, 0.40);
 }
 
-.about-card {
+.about-card,
+.ai-hub-card {
     background-color: rgba(0, 0, 0, 0.03);
     border: 1px solid rgba(0, 0, 0, 0.08);
 }
@@ -596,6 +977,5 @@ pub fn apply_theme_mode(mode: ThemeMode) {
 /// used to pick contrasting stroke colors for custom SVG glyphs, rulers, and Fluent palette.
 pub fn is_dark_theme(widget: &impl IsA<gtk::Widget>) -> bool {
     let fg = widget.color();
-    let lum = 0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue();
-    lum > 0.5
+    (0.2126 * fg.red() + 0.7152 * fg.green() + 0.0722 * fg.blue()) > 0.5
 }

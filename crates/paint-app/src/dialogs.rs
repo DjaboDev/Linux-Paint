@@ -8,6 +8,8 @@ use gtk::gdk;
 use gtk::prelude::*;
 use paint_core::i18n::tr;
 
+use crate::icons::glyph_texture;
+use crate::theme::is_dark_theme;
 use crate::window::VERSION;
 
 /// Simple modal alert dialog with OK button.
@@ -37,7 +39,7 @@ pub fn show_alert(parent: &gtk::ApplicationWindow, title: &str, text: &str) {
     dlg.present();
 }
 
-/// MS Paint-style Resize & Skew dialog (% or px, maintain aspect ratio, H/V skew in degrees).
+/// Modern Windows 11 MS Paint 2026 Resize & Skew dialog (% or px, central aspect-ratio link button, H/V skew in degrees).
 pub fn open_resize_and_skew_dialog<F: Fn(u32, u32, f32, f32) + 'static>(
     parent: &gtk::ApplicationWindow,
     cur_w: u32,
@@ -48,18 +50,22 @@ pub fn open_resize_and_skew_dialog<F: Fn(u32, u32, f32, f32) + 'static>(
         .title(tr("Resize and skew"))
         .transient_for(parent)
         .modal(true)
-        .default_width(390)
+        .default_width(360)
         .resizable(false)
         .build();
 
     let vbox = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    vbox.set_margin_top(16);
+    vbox.set_margin_top(18);
     vbox.set_margin_bottom(16);
-    vbox.set_margin_start(18);
-    vbox.set_margin_end(18);
+    vbox.set_margin_start(20);
+    vbox.set_margin_end(20);
 
-    let mode_row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-    mode_row.append(&gtk::Label::new(Some(&tr("Resize by:"))));
+    let resize_hdr = gtk::Label::new(Some(&tr("Resize")));
+    resize_hdr.set_xalign(0.0);
+    resize_hdr.add_css_class("heading");
+    vbox.append(&resize_hdr);
+
+    let mode_row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     let pct_radio = gtk::CheckButton::with_label(&tr("Percentage"));
     let px_radio = gtk::CheckButton::with_label(&tr("Pixels"));
     px_radio.set_group(Some(&pct_radio));
@@ -68,54 +74,85 @@ pub fn open_resize_and_skew_dialog<F: Fn(u32, u32, f32, f32) + 'static>(
     mode_row.append(&px_radio);
     vbox.append(&mode_row);
 
-    let grid = gtk::Grid::new();
-    grid.set_row_spacing(8);
-    grid.set_column_spacing(12);
-    let h_spin = gtk::SpinButton::with_range(1.0, 500.0, 1.0);
-    h_spin.set_value(100.0);
-    h_spin.set_hexpand(true);
-    let v_spin = gtk::SpinButton::with_range(1.0, 500.0, 1.0);
-    v_spin.set_value(100.0);
-    v_spin.set_hexpand(true);
-    let aspect = gtk::CheckButton::with_label(&tr("Maintain aspect ratio"));
-    aspect.set_active(true);
-
+    // Side-by-side Horizontal [Link] Vertical (exact match to MS Paint 2026 `v2/f_055.png`!)
+    let dim_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let h_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    h_col.set_hexpand(true);
     let h_lbl = gtk::Label::new(Some(&tr("Horizontal:")));
     h_lbl.set_xalign(0.0);
+    let h_spin = gtk::SpinButton::with_range(1.0, 500.0, 1.0);
+    h_spin.set_value(100.0);
+    h_col.append(&h_lbl);
+    h_col.append(&h_spin);
+
+    let aspect = gtk::ToggleButton::new();
+    aspect.add_css_class("resize-link-btn");
+    aspect.add_css_class("suggested-action");
+    aspect.set_active(true);
+    aspect.set_valign(gtk::Align::End);
+    aspect.set_tooltip_text(Some(&tr("Maintain aspect ratio")));
+    let dark_mode = is_dark_theme(parent);
+    let link_ico = gtk::Image::from_paintable(Some(&glyph_texture("link_chain", 15, "#ffffff")));
+    link_ico.set_pixel_size(15);
+    aspect.set_child(Some(&link_ico));
+    {
+        let ico = link_ico.clone();
+        aspect.connect_toggled(move |b| {
+            if b.is_active() {
+                b.add_css_class("suggested-action");
+                b.set_tooltip_text(Some(&tr("Unlock aspect ratio")));
+                ico.set_paintable(Some(&glyph_texture("link_chain", 15, "#ffffff")));
+            } else {
+                b.remove_css_class("suggested-action");
+                b.set_tooltip_text(Some(&tr("Lock aspect ratio")));
+                let c = if dark_mode { "#e6e6e6" } else { "#242424" };
+                ico.set_paintable(Some(&glyph_texture("link_chain", 15, c)));
+            }
+        });
+    }
+
+    let v_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    v_col.set_hexpand(true);
     let v_lbl = gtk::Label::new(Some(&tr("Vertical:")));
     v_lbl.set_xalign(0.0);
-    grid.attach(&h_lbl, 0, 0, 1, 1);
-    grid.attach(&h_spin, 1, 0, 1, 1);
-    grid.attach(&v_lbl, 0, 1, 1, 1);
-    grid.attach(&v_spin, 1, 1, 1, 1);
-    vbox.append(&grid);
-    vbox.append(&aspect);
+    let v_spin = gtk::SpinButton::with_range(1.0, 500.0, 1.0);
+    v_spin.set_value(100.0);
+    v_col.append(&v_lbl);
+    v_col.append(&v_spin);
 
-    vbox.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    dim_row.append(&h_col);
+    dim_row.append(&aspect);
+    dim_row.append(&v_col);
+    vbox.append(&dim_row);
 
     let skew_heading = gtk::Label::new(Some(&tr("Skew (degrees)")));
     skew_heading.set_xalign(0.0);
     skew_heading.add_css_class("heading");
+    skew_heading.set_margin_top(4);
     vbox.append(&skew_heading);
 
-    let skew_grid = gtk::Grid::new();
-    skew_grid.set_row_spacing(8);
-    skew_grid.set_column_spacing(12);
-    let sh_spin = gtk::SpinButton::with_range(-89.0, 89.0, 1.0);
-    sh_spin.set_value(0.0);
-    sh_spin.set_hexpand(true);
-    let sv_spin = gtk::SpinButton::with_range(-89.0, 89.0, 1.0);
-    sv_spin.set_value(0.0);
-    sv_spin.set_hexpand(true);
+    let skew_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let sh_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    sh_col.set_hexpand(true);
     let sh_lbl = gtk::Label::new(Some(&tr("Horizontal:")));
     sh_lbl.set_xalign(0.0);
+    let sh_spin = gtk::SpinButton::with_range(-89.0, 89.0, 1.0);
+    sh_spin.set_value(0.0);
+    sh_col.append(&sh_lbl);
+    sh_col.append(&sh_spin);
+
+    let sv_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    sv_col.set_hexpand(true);
     let sv_lbl = gtk::Label::new(Some(&tr("Vertical:")));
     sv_lbl.set_xalign(0.0);
-    skew_grid.attach(&sh_lbl, 0, 0, 1, 1);
-    skew_grid.attach(&sh_spin, 1, 0, 1, 1);
-    skew_grid.attach(&sv_lbl, 0, 1, 1, 1);
-    skew_grid.attach(&sv_spin, 1, 1, 1, 1);
-    vbox.append(&skew_grid);
+    let sv_spin = gtk::SpinButton::with_range(-89.0, 89.0, 1.0);
+    sv_spin.set_value(0.0);
+    sv_col.append(&sv_lbl);
+    sv_col.append(&sv_spin);
+
+    skew_row.append(&sh_col);
+    skew_row.append(&sv_col);
+    vbox.append(&skew_row);
 
     let ratio = cur_w as f64 / cur_h.max(1) as f64;
     let syncing = Rc::new(Cell::new(false));

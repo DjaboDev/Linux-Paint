@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gtk::gdk;
 use gtk::prelude::*;
 use paint_core::color::DEFAULT_PALETTE;
 use paint_core::i18n::tr;
@@ -11,17 +10,16 @@ use paint_core::{
 };
 
 use crate::canvas_widget::{TextAlign, TextStyle};
-use crate::icons::{circle_swatch_texture, empty_circle_swatch_texture, glyph_texture};
+use crate::icons::{
+    brush_preview_texture, circle_swatch_texture, empty_circle_swatch_texture, glyph_texture,
+};
 use crate::theme::is_dark_theme;
 
-/// Callbacks emitted by the Windows 11 Fluent toolbar to the main window.
+/// Callbacks emitted by the MS Paint 2026 Fluent Ribbon to the main window.
 pub struct RibbonCallbacks {
     pub on_tool: Rc<dyn Fn(Tool)>,
     pub on_brush_style: Rc<dyn Fn(BrushStyle)>,
     pub on_eraser_shape: Rc<dyn Fn(EraserShape)>,
-    pub on_width: Rc<dyn Fn(u32)>,
-    pub on_hardness: Rc<dyn Fn(u8)>,
-    pub on_opacity: Rc<dyn Fn(u8)>,
     pub on_outline: Rc<dyn Fn(OutlineStyle)>,
     pub on_fill: Rc<dyn Fn(FillStyle)>,
     pub on_color: Rc<dyn Fn(Rgba, bool)>,
@@ -30,33 +28,31 @@ pub struct RibbonCallbacks {
     pub on_select_mode: Rc<dyn Fn(SelectionMode)>,
     pub on_transparent_sel: Rc<dyn Fn(bool)>,
     pub on_layers_toggled: Rc<dyn Fn(bool)>,
+    pub on_toggle_auto_hide: Rc<dyn Fn()>,
     pub on_text_style_changed: Rc<dyn Fn(TextStyle)>,
 }
 
 type CustomSwatchEntry = (gtk::Button, gtk::Image, Rc<Cell<Option<Rgba>>>);
 
-/// Streamlined Windows 11 MS Paint Fluent toolbar:
-/// Selection | Image | Tools | Brushes | Shapes | Size | Colors (circular!) | Layers (+ contextual Text/Shape options).
+/// Authentic MS Paint 2026 single-row Fluent Ribbon:
+/// Selection (Select + Object Select) | Image (3×2 w/ Crop/RemoveBG, Rotate/Flip, Resize/SmartErase) |
+/// Tools (3×2) | Brushes | Shapes (6×3 inline gallery + Outline/Fill) | Color (circular) | AI | Layers | Collapse (˅).
+/// Also owns the floating contextual Text pill (`text_pill`) mounted over the canvas.
 pub struct Ribbon {
     pub root: gtk::Box,
+    pub text_pill: gtk::Box,
     pub layers_btn: gtk::ToggleButton,
-    pub text_controls: gtk::Box,
-    pub shape_style_controls: gtk::Box,
     pub tool_buttons: HashMap<Tool, gtk::ToggleButton>,
-    pub brush_icon: gtk::Image,
-    pub shapes_btn: gtk::MenuButton,
     pub crop_btn: gtk::Button,
     pub outline_btn: gtk::MenuButton,
     pub fill_btn: gtk::MenuButton,
-    pub size_btn: gtk::MenuButton,
-    pub size_scale: gtk::Scale,
-    pub size_spin: gtk::SpinButton,
     pub color1_img: gtk::Image,
     pub color2_img: gtk::Image,
     pub active_color_slot: Rc<Cell<u8>>,
     pub custom_swatches: Vec<CustomSwatchEntry>,
     pub default_font: String,
     svg_icons: Vec<(gtk::Image, Rc<RefCell<String>>, u32)>,
+    brush_previews: Vec<(gtk::Image, BrushStyle)>,
     updating_ui: Rc<Cell<bool>>,
 }
 
@@ -67,9 +63,10 @@ impl Ribbon {
         let updating_ui = Rc::new(Cell::new(false));
         let active_color_slot = Rc::new(Cell::new(1u8));
         let mut svg_icons: Vec<(gtk::Image, Rc<RefCell<String>>, u32)> = Vec::new();
+        let mut brush_previews: Vec<(gtk::Image, BrushStyle)> = Vec::new();
         let mut tool_buttons: HashMap<Tool, gtk::ToggleButton> = HashMap::new();
 
-        let fg_hex = "#e6eaf2";
+        let fg_hex = "#e6e6e6";
 
         let make_svg_image =
             |icons: &mut Vec<(gtk::Image, Rc<RefCell<String>>, u32)>, key: &str, size: u32| {
@@ -81,17 +78,22 @@ impl Ribbon {
 
         let bar_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         bar_row.set_vexpand(false);
-        bar_row.set_margin_start(4);
-        bar_row.set_margin_end(4);
+        bar_row.set_margin_start(2);
+        bar_row.set_margin_end(2);
 
         // ======================= 1. SELECTION =======================
-        let select_col = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        let sel_row = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+        sel_row.set_valign(gtk::Align::Center);
+
+        // Left: Select split button (dashed square + dropdown arrow below)
+        let select_col = gtk::Box::new(gtk::Orientation::Vertical, 0);
         select_col.set_valign(gtk::Align::Center);
         let select_btn = gtk::ToggleButton::new();
         select_btn.add_css_class("flat");
         select_btn.add_css_class("ribbon-icon-split");
+        select_btn.set_focus_on_click(false);
         select_btn.set_tooltip_text(Some(&tr("Select")));
-        select_btn.set_child(Some(&make_svg_image(&mut svg_icons, "select", 22)));
+        select_btn.set_child(Some(&make_svg_image(&mut svg_icons, "select", 19)));
         {
             let on_tool = cb.on_tool.clone();
             let upd = updating_ui.clone();
@@ -106,226 +108,246 @@ impl Ribbon {
         let select_opts_btn = gtk::MenuButton::new();
         select_opts_btn.set_has_frame(false);
         select_opts_btn.add_css_class("ribbon-arrow-btn");
-        select_opts_btn.set_icon_name("pan-down-symbolic");
         select_opts_btn.set_halign(gtk::Align::Center);
         select_opts_btn.set_tooltip_text(Some(&tr("Selection options")));
-        let sel_pop = gtk::Popover::new();
-        let sel_pop_box = gtk::Box::new(gtk::Orientation::Vertical, 3);
-        sel_pop_box.set_margin_top(6);
-        sel_pop_box.set_margin_bottom(6);
-        sel_pop_box.set_margin_start(6);
-        sel_pop_box.set_margin_end(6);
+        select_opts_btn.set_child(Some(&make_svg_image(&mut svg_icons, "chevron_down", 10)));
 
-        let rect_sel_btn = menu_item_btn(&tr("Rectangular selection"));
-        let free_sel_btn = menu_item_btn(&tr("Free-form selection"));
-        let obj_sel_btn = menu_item_btn(&tr("Object select (AI)"));
-        let all_sel_btn = menu_item_btn(&tr("Select all"));
-        let inv_sel_btn = menu_item_btn(&tr("Invert selection"));
-        let del_sel_btn = menu_item_btn(&tr("Delete"));
-        let transparent_sel_chk = gtk::CheckButton::with_label(&tr("Transparent selection"));
+        let sel_pop = make_fluent_popover();
+        let sel_pop_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        sel_pop_box.set_size_request(196, -1);
 
-        for b in [
-            &rect_sel_btn,
-            &free_sel_btn,
-            &obj_sel_btn,
-            &all_sel_btn,
-            &inv_sel_btn,
-            &del_sel_btn,
-        ] {
-            sel_pop_box.append(b);
+        let rect_sel_btn = fluent_menu_btn(
+            &mut svg_icons,
+            Some("select"),
+            &tr("Rectangular selection"),
+            None,
+        );
+        let free_sel_btn = fluent_menu_btn(
+            &mut svg_icons,
+            Some("polygon"),
+            &tr("Free-form selection"),
+            None,
+        );
+        let sel_all_btn = fluent_menu_btn(
+            &mut svg_icons,
+            Some("select_all"),
+            &tr("Select all"),
+            Some("Ctrl+A"),
+        );
+        let inv_sel_btn = fluent_menu_btn(
+            &mut svg_icons,
+            Some("invert_sel"),
+            &tr("Invert selection"),
+            None,
+        );
+        let del_sel_btn = fluent_menu_btn(
+            &mut svg_icons,
+            Some("trash"),
+            &tr("Delete"),
+            Some("Del"),
+        );
+
+        let trans_sel_active = Rc::new(Cell::new(false));
+        let (trans_sel_btn, trans_sel_chk_ico) =
+            fluent_menu_toggle_btn(&mut svg_icons, &tr("Transparent selection"), false);
+        {
+            let on_mode = cb.on_select_mode.clone();
+            let p = sel_pop.clone();
+            rect_sel_btn.connect_clicked(move |_| {
+                p.popdown();
+                on_mode(SelectionMode::Rect);
+            });
         }
-        sel_pop_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        sel_pop_box.append(&transparent_sel_chk);
+        {
+            let on_mode = cb.on_select_mode.clone();
+            let p = sel_pop.clone();
+            free_sel_btn.connect_clicked(move |_| {
+                p.popdown();
+                on_mode(SelectionMode::FreeForm);
+            });
+        }
+        for (btn, act) in [
+            (&sel_all_btn, "select_all"),
+            (&inv_sel_btn, "invert_selection"),
+            (&del_sel_btn, "delete"),
+        ] {
+            let a = cb.on_action.clone();
+            let p = sel_pop.clone();
+            btn.connect_clicked(move |_| {
+                p.popdown();
+                a(act);
+            });
+        }
+        {
+            let on_tr = cb.on_transparent_sel.clone();
+            let flag = trans_sel_active.clone();
+            let ico = trans_sel_chk_ico.clone();
+            let p = sel_pop.clone();
+            trans_sel_btn.connect_clicked(move |_| {
+                let next = !flag.get();
+                flag.set(next);
+                ico.set_opacity(if next { 1.0 } else { 0.0 });
+                p.popdown();
+                on_tr(next);
+            });
+        }
+
+        sel_pop_box.append(&rect_sel_btn);
+        sel_pop_box.append(&free_sel_btn);
+        sel_pop_box.append(&fluent_sep());
+        sel_pop_box.append(&sel_all_btn);
+        sel_pop_box.append(&inv_sel_btn);
+        sel_pop_box.append(&del_sel_btn);
+        sel_pop_box.append(&fluent_sep());
+        sel_pop_box.append(&trans_sel_btn);
         sel_pop.set_child(Some(&sel_pop_box));
         select_opts_btn.set_popover(Some(&sel_pop));
 
-        {
-            let f = cb.on_select_mode.clone();
-            let p = sel_pop.clone();
-            rect_sel_btn.connect_clicked(move |_| {
-                f(SelectionMode::Rect);
-                p.popdown();
-            });
-        }
-        {
-            let f = cb.on_select_mode.clone();
-            let p = sel_pop.clone();
-            free_sel_btn.connect_clicked(move |_| {
-                f(SelectionMode::FreeForm);
-                p.popdown();
-            });
-        }
-        {
-            let f = cb.on_action.clone();
-            let p = sel_pop.clone();
-            obj_sel_btn.connect_clicked(move |_| {
-                f("object_select");
-                p.popdown();
-            });
-        }
-        {
-            let f = cb.on_action.clone();
-            let p = sel_pop.clone();
-            all_sel_btn.connect_clicked(move |_| {
-                f("select_all");
-                p.popdown();
-            });
-        }
-        {
-            let f = cb.on_action.clone();
-            let p = sel_pop.clone();
-            inv_sel_btn.connect_clicked(move |_| {
-                f("invert_selection");
-                p.popdown();
-            });
-        }
-        {
-            let f = cb.on_action.clone();
-            let p = sel_pop.clone();
-            del_sel_btn.connect_clicked(move |_| {
-                f("delete");
-                p.popdown();
-            });
-        }
-        {
-            let f = cb.on_transparent_sel.clone();
-            transparent_sel_chk.connect_toggled(move |c| f(c.is_active()));
-        }
-
         select_col.append(&select_btn);
         select_col.append(&select_opts_btn);
-        bar_row.append(&ribbon_group(&select_col, &tr("Selection")));
 
-        // ======================= 2. IMAGE (Windows 11 compact icon grid + Cutout/Erase) =======================
-        let img_body = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        // Right: Dedicated Object Select button (exact MS Paint 2026 Selection group!)
+        let obj_sel_btn = gtk::Button::new();
+        obj_sel_btn.add_css_class("flat");
+        obj_sel_btn.add_css_class("ribbon-icon-split");
+        obj_sel_btn.set_focus_on_click(false);
+        obj_sel_btn.set_valign(gtk::Align::Center);
+        obj_sel_btn.set_tooltip_text(Some(&tr("Object select (AI)")));
+        obj_sel_btn.set_child(Some(&make_svg_image(&mut svg_icons, "object_select", 19)));
+        {
+            let a = cb.on_action.clone();
+            obj_sel_btn.connect_clicked(move |_| a("object_select"));
+        }
+
+        sel_row.append(&select_col);
+        sel_row.append(&obj_sel_btn);
+        bar_row.append(&make_group(&tr("Selection"), &sel_row));
+
+        // ======================= 2. IMAGE (compact 3×2 grid) =======================
+        // Col 0: Crop (top) | Remove background (bottom — MS Paint 2026!)
+        // Col 1: Rotate ▾ (top) | Flip ▾ (bottom)
+        // Col 2: Resize & Skew (top) | Smart erase (bottom — user layout!)
         let img_grid = gtk::Grid::new();
-        img_grid.set_row_spacing(3);
+        img_grid.set_row_spacing(2);
         img_grid.set_column_spacing(3);
         img_grid.set_valign(gtk::Align::Center);
 
-        let crop_btn = icon_only_btn(&mut svg_icons, "crop", &tr("Crop"), 18, fg_hex);
+        let crop_btn = gtk::Button::new();
+        crop_btn.add_css_class("flat");
+        crop_btn.add_css_class("ribbon-tool-btn");
+        crop_btn.set_focus_on_click(false);
         crop_btn.set_sensitive(false);
+        crop_btn.set_tooltip_text(Some(&tr("Crop")));
+        crop_btn.set_child(Some(&make_svg_image(&mut svg_icons, "crop", 16)));
         {
-            let f = cb.on_action.clone();
-            crop_btn.connect_clicked(move |_| f("crop"));
+            let a = cb.on_action.clone();
+            crop_btn.connect_clicked(move |_| a("crop"));
         }
 
-        let resize_btn = icon_only_btn(
-            &mut svg_icons,
-            "resize",
-            &format!("{} (Ctrl+W)", tr("Resize and skew")),
-            18,
-            fg_hex,
-        );
+        let remove_bg_btn = gtk::Button::new();
+        remove_bg_btn.add_css_class("flat");
+        remove_bg_btn.add_css_class("ribbon-tool-btn");
+        remove_bg_btn.set_focus_on_click(false);
+        remove_bg_btn.set_tooltip_text(Some(&tr("Remove background")));
+        remove_bg_btn.set_child(Some(&make_svg_image(&mut svg_icons, "background", 16)));
         {
-            let f = cb.on_action.clone();
-            resize_btn.connect_clicked(move |_| f("resize"));
+            let a = cb.on_action.clone();
+            remove_bg_btn.connect_clicked(move |_| a("remove_background"));
         }
 
-        let rotate_btn = gtk::MenuButton::new();
-        rotate_btn.set_has_frame(false);
-        rotate_btn.add_css_class("ribbon-tool-btn");
-        rotate_btn.set_focus_on_click(false);
-        rotate_btn.set_tooltip_text(Some(&tr("Rotate")));
+        // Rotate dropdown
+        let rot_btn = gtk::MenuButton::new();
+        rot_btn.set_has_frame(false);
+        rot_btn.add_css_class("ribbon-tool-btn");
+        rot_btn.set_tooltip_text(Some(&tr("Rotate")));
         let rot_inner = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        rot_inner.append(&make_svg_image(&mut svg_icons, "rotate", 18));
-        rot_inner.append(&dropdown_arrow(10));
-        rotate_btn.set_child(Some(&rot_inner));
-        let rot_pop = gtk::Popover::new();
+        rot_inner.append(&make_svg_image(&mut svg_icons, "rotate", 16));
+        rot_inner.append(&make_svg_image(&mut svg_icons, "chevron_down", 9));
+        rot_btn.set_child(Some(&rot_inner));
+        let rot_pop = make_fluent_popover();
         let rot_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        rot_box.set_margin_top(6);
-        rot_box.set_margin_bottom(6);
-        rot_box.set_margin_start(6);
-        rot_box.set_margin_end(6);
         for (lbl, act) in [
             ("Rotate clockwise 90°", "rotate90"),
             ("Rotate counterclockwise 90°", "rotate270"),
             ("Rotate 180°", "rotate180"),
         ] {
-            let b = menu_item_btn(&tr(lbl));
-            let on_act = cb.on_action.clone();
+            let b = fluent_menu_btn(&mut svg_icons, Some("rotate"), &tr(lbl), None);
+            let a = cb.on_action.clone();
             let p = rot_pop.clone();
             b.connect_clicked(move |_| {
-                on_act(act);
                 p.popdown();
+                a(act);
             });
             rot_box.append(&b);
         }
         rot_pop.set_child(Some(&rot_box));
-        rotate_btn.set_popover(Some(&rot_pop));
+        rot_btn.set_popover(Some(&rot_pop));
 
+        // Flip dropdown
         let flip_btn = gtk::MenuButton::new();
         flip_btn.set_has_frame(false);
         flip_btn.add_css_class("ribbon-tool-btn");
-        flip_btn.set_focus_on_click(false);
         flip_btn.set_tooltip_text(Some(&tr("Flip")));
-        let flp_inner = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        flp_inner.append(&make_svg_image(&mut svg_icons, "flip_h", 18));
-        flp_inner.append(&dropdown_arrow(10));
-        flip_btn.set_child(Some(&flp_inner));
-        let flp_pop = gtk::Popover::new();
-        let flp_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        flp_box.set_margin_top(6);
-        flp_box.set_margin_bottom(6);
-        flp_box.set_margin_start(6);
-        flp_box.set_margin_end(6);
+        let flip_inner = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        flip_inner.append(&make_svg_image(&mut svg_icons, "flip_h", 16));
+        flip_inner.append(&make_svg_image(&mut svg_icons, "chevron_down", 9));
+        flip_btn.set_child(Some(&flip_inner));
+        let flip_pop = make_fluent_popover();
+        let flip_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
         for (lbl, act) in [
             ("Flip horizontal", "flip_h"),
             ("Flip vertical", "flip_v"),
-            ("Invert colors", "invert"),
         ] {
-            let b = menu_item_btn(&tr(lbl));
-            let on_act = cb.on_action.clone();
-            let p = flp_pop.clone();
+            let b = fluent_menu_btn(&mut svg_icons, Some("flip_h"), &tr(lbl), None);
+            let a = cb.on_action.clone();
+            let p = flip_pop.clone();
             b.connect_clicked(move |_| {
-                on_act(act);
                 p.popdown();
+                a(act);
             });
-            flp_box.append(&b);
+            flip_box.append(&b);
         }
-        flp_pop.set_child(Some(&flp_box));
-        flip_btn.set_popover(Some(&flp_pop));
+        flip_pop.set_child(Some(&flip_box));
+        flip_btn.set_popover(Some(&flip_pop));
+
+        // Resize & Skew
+        let resize_btn = gtk::Button::new();
+        resize_btn.add_css_class("flat");
+        resize_btn.add_css_class("ribbon-tool-btn");
+        resize_btn.set_focus_on_click(false);
+        resize_btn.set_tooltip_text(Some(&tr("Resize and skew")));
+        resize_btn.set_child(Some(&make_svg_image(&mut svg_icons, "resize", 16)));
+        {
+            let a = cb.on_action.clone();
+            resize_btn.connect_clicked(move |_| a("resize"));
+        }
+
+        // Smart Erase (directly below Resize as requested!)
+        let smart_erase_btn = gtk::Button::new();
+        smart_erase_btn.add_css_class("flat");
+        smart_erase_btn.add_css_class("ribbon-tool-btn");
+        smart_erase_btn.set_focus_on_click(false);
+        smart_erase_btn.set_tooltip_text(Some(&tr("Smart erase (local AI)")));
+        smart_erase_btn.set_child(Some(&make_svg_image(&mut svg_icons, "magic_eraser", 16)));
+        {
+            let a = cb.on_action.clone();
+            smart_erase_btn.connect_clicked(move |_| a("smart_erase"));
+        }
 
         img_grid.attach(&crop_btn, 0, 0, 1, 1);
-        img_grid.attach(&rotate_btn, 1, 0, 1, 1);
-        img_grid.attach(&resize_btn, 0, 1, 1, 1);
+        img_grid.attach(&remove_bg_btn, 0, 1, 1, 1);
+        img_grid.attach(&rot_btn, 1, 0, 1, 1);
         img_grid.attach(&flip_btn, 1, 1, 1, 1);
+        img_grid.attach(&resize_btn, 2, 0, 1, 1);
+        img_grid.attach(&smart_erase_btn, 2, 1, 1, 1);
+        bar_row.append(&make_group(&tr("Image"), &img_grid));
 
-        let bg_btn = gtk::Button::new();
-        bg_btn.add_css_class("flat");
-        bg_btn.add_css_class("ribbon-icon-split");
-        bg_btn.set_focus_on_click(false);
-        bg_btn.set_valign(gtk::Align::Center);
-        bg_btn.set_tooltip_text(Some(&tr("Remove background")));
-        bg_btn.set_child(Some(&make_svg_image(&mut svg_icons, "background", 22)));
-        {
-            let on_act = cb.on_action.clone();
-            bg_btn.connect_clicked(move |_| on_act("remove_background"));
-        }
-
-        let erase_ai_btn = gtk::Button::new();
-        erase_ai_btn.add_css_class("flat");
-        erase_ai_btn.add_css_class("ribbon-icon-split");
-        erase_ai_btn.set_focus_on_click(false);
-        erase_ai_btn.set_valign(gtk::Align::Center);
-        erase_ai_btn.set_tooltip_text(Some(&tr("Smart erase (local AI)")));
-        erase_ai_btn.set_child(Some(&make_svg_image(&mut svg_icons, "magic_eraser", 22)));
-        {
-            let on_act = cb.on_action.clone();
-            erase_ai_btn.connect_clicked(move |_| on_act("smart_erase"));
-        }
-
-        img_body.append(&img_grid);
-        img_body.append(&bg_btn);
-        img_body.append(&erase_ai_btn);
-        bar_row.append(&ribbon_group(&img_body, &tr("Image")));
-
-        // ======================= 3. TOOLS (2x3 Fluent multicolor icons) =======================
+        // ======================= 3. TOOLS (compact 3×2 colorful Fluent icons) =======================
         let tools_grid = gtk::Grid::new();
-        tools_grid.set_row_spacing(3);
-        tools_grid.set_column_spacing(4);
+        tools_grid.set_row_spacing(2);
+        tools_grid.set_column_spacing(3);
         tools_grid.set_valign(gtk::Align::Center);
-        let six_tools = [
+        let tools_spec = [
             (Tool::Pencil, "pencil", "Pencil", 0, 0),
             (Tool::Bucket, "bucket", "Bucket", 1, 0),
             (Tool::Text, "text", "Text", 2, 0),
@@ -333,56 +355,59 @@ impl Ribbon {
             (Tool::Picker, "picker", "Picker", 1, 1),
             (Tool::Magnifier, "magnifier", "Magnifier", 2, 1),
         ];
-        for (tool, icon_key, tip, col, row) in six_tools {
+        for (tool, icon_key, tip, col, row) in tools_spec {
             let b = gtk::ToggleButton::new();
             b.add_css_class("flat");
-            b.add_css_class("ribbon-tool-btn-lg");
+            b.add_css_class("ribbon-tool-btn");
+            b.set_focus_on_click(false);
             b.set_tooltip_text(Some(&tr(tip)));
-            b.set_child(Some(&make_svg_image(&mut svg_icons, icon_key, 20)));
+            b.set_child(Some(&make_svg_image(&mut svg_icons, icon_key, 17)));
             let on_tool = cb.on_tool.clone();
             let upd = updating_ui.clone();
-            b.connect_toggled(move |btn| {
-                if !upd.get() && btn.is_active() {
+            b.connect_toggled(move |tb| {
+                if !upd.get() && tb.is_active() {
                     on_tool(tool);
                 }
             });
-            tool_buttons.insert(tool, b.clone());
-
             if tool == Tool::Eraser {
-                let e_pop = gtk::Popover::new();
-                e_pop.set_parent(&b);
-                let eb = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                for (lbl, shape) in [("Round", EraserShape::Round), ("Square", EraserShape::Square)]
-                {
-                    let opt = menu_item_btn(&tr(lbl));
-                    let on_e = cb.on_eraser_shape.clone();
-                    let p = e_pop.clone();
-                    opt.connect_clicked(move |_| {
-                        on_e(shape);
+                let er_pop = make_fluent_popover();
+                let er_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                for (lbl, shape) in [
+                    ("Round", EraserShape::Round),
+                    ("Square", EraserShape::Square),
+                ] {
+                    let mb = fluent_menu_btn(&mut svg_icons, Some("eraser"), &tr(lbl), None);
+                    let on_er = cb.on_eraser_shape.clone();
+                    let p = er_pop.clone();
+                    mb.connect_clicked(move |_| {
                         p.popdown();
+                        on_er(shape);
                     });
-                    eb.append(&opt);
+                    er_box.append(&mb);
                 }
-                e_pop.set_child(Some(&eb));
+                er_pop.set_child(Some(&er_box));
+                er_pop.set_parent(&b);
+                let pop_destroy = er_pop.clone();
+                b.connect_destroy(move |_| pop_destroy.unparent());
                 let rclick = gtk::GestureClick::new();
                 rclick.set_button(3);
-                let p = e_pop.clone();
-                rclick.connect_pressed(move |_, _, _, _| p.popup());
+                rclick.connect_pressed(move |_, _, _, _| er_pop.popup());
                 b.add_controller(rclick);
             }
+            tool_buttons.insert(tool, b.clone());
             tools_grid.attach(&b, col, row, 1, 1);
         }
-        bar_row.append(&ribbon_group(&tools_grid, &tr("Tools")));
+        bar_row.append(&make_group(&tr("Tools"), &tools_grid));
 
-        // ======================= 4. BRUSHES =======================
-        let brush_col = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        // ======================= 4. BRUSHES (vertical icon + wavy stroke previews) =======================
+        let brush_col = gtk::Box::new(gtk::Orientation::Vertical, 0);
         brush_col.set_valign(gtk::Align::Center);
         let brush_btn = gtk::ToggleButton::new();
         brush_btn.add_css_class("flat");
         brush_btn.add_css_class("ribbon-icon-split");
-        brush_btn.set_active(true);
-        brush_btn.set_tooltip_text(Some(&tr("Round brush")));
-        let brush_icon = make_svg_image(&mut svg_icons, "brush_round", 24);
+        brush_btn.set_focus_on_click(false);
+        brush_btn.set_tooltip_text(Some(&tr("Brushes")));
+        let brush_icon = make_svg_image(&mut svg_icons, "brush_v", 20);
         brush_btn.set_child(Some(&brush_icon));
         {
             let on_tool = cb.on_tool.clone();
@@ -395,815 +420,764 @@ impl Ribbon {
         }
         tool_buttons.insert(Tool::Brush, brush_btn.clone());
 
-        let brush_menu_btn = gtk::MenuButton::new();
-        brush_menu_btn.set_has_frame(false);
-        brush_menu_btn.add_css_class("ribbon-arrow-btn");
-        brush_menu_btn.set_icon_name("pan-down-symbolic");
-        brush_menu_btn.set_halign(gtk::Align::Center);
-        brush_menu_btn.set_tooltip_text(Some(&tr("Brushes")));
-        let b_pop = gtk::Popover::new();
-        let b_grid = gtk::Grid::new();
-        b_grid.set_row_spacing(3);
-        b_grid.set_column_spacing(4);
-        b_grid.set_margin_top(6);
-        b_grid.set_margin_bottom(6);
-        b_grid.set_margin_start(6);
-        b_grid.set_margin_end(6);
-        for (idx, style) in BrushStyle::ALL.iter().copied().enumerate() {
-            let opt =
-                small_icon_button(&mut svg_icons, style.icon_key(), &tr(style.label_key()), fg_hex);
-            opt.set_halign(gtk::Align::Fill);
-            let on_bs = cb.on_brush_style.clone();
-            let p = b_pop.clone();
-            opt.connect_clicked(move |_| {
-                on_bs(style);
+        let brush_drop = gtk::MenuButton::new();
+        brush_drop.set_has_frame(false);
+        brush_drop.add_css_class("ribbon-arrow-btn");
+        brush_drop.set_halign(gtk::Align::Center);
+        brush_drop.set_tooltip_text(Some(&tr("Brush style")));
+        brush_drop.set_child(Some(&make_svg_image(&mut svg_icons, "chevron_down", 10)));
+        let brush_pop = make_fluent_popover();
+        let brush_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        brush_box.set_size_request(228, -1);
+        for style in BrushStyle::ALL {
+            let b = gtk::Button::new();
+            b.add_css_class("flat");
+            b.add_css_class("fluent-menu-item");
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            let lbl = gtk::Label::new(Some(&tr(style.label_key())));
+            lbl.set_xalign(0.0);
+            lbl.set_hexpand(true);
+            let prev = gtk::Image::from_paintable(Some(&brush_preview_texture(
+                style, 56, 18, fg_hex,
+            )));
+            prev.set_size_request(56, 18);
+            brush_previews.push((prev.clone(), style));
+            row.append(&lbl);
+            row.append(&prev);
+            b.set_child(Some(&row));
+            let on_b = cb.on_brush_style.clone();
+            let p = brush_pop.clone();
+            b.connect_clicked(move |_| {
                 p.popdown();
+                on_b(style);
             });
-            b_grid.attach(&opt, (idx % 2) as i32, (idx / 2) as i32, 1, 1);
+            brush_box.append(&b);
         }
-        b_pop.set_child(Some(&b_grid));
-        brush_menu_btn.set_popover(Some(&b_pop));
+        brush_pop.set_child(Some(&brush_box));
+        brush_drop.set_popover(Some(&brush_pop));
         brush_col.append(&brush_btn);
-        brush_col.append(&brush_menu_btn);
-        bar_row.append(&ribbon_group(&brush_col, &tr("Brushes")));
+        brush_col.append(&brush_drop);
+        bar_row.append(&make_group(&tr("Brushes"), &brush_col));
 
-        // ======================= 5. SHAPES (Compact Fluent dropdown matching Windows 11 Paint!) =======================
-        let shapes_body = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        shapes_body.set_valign(gtk::Align::Center);
+        // ======================= 5. SHAPES (authentic 6×3 inline gallery + Outline/Fill) =======================
+        let shapes_row = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        shapes_row.set_valign(gtk::Align::Center);
 
-        let shapes_btn = gtk::MenuButton::new();
-        shapes_btn.set_has_frame(false);
-        shapes_btn.add_css_class("ribbon-icon-split");
-        shapes_btn.set_focus_on_click(false);
-        shapes_btn.set_tooltip_text(Some(&tr("Shapes")));
-        let sh_btn_col = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        sh_btn_col.set_halign(gtk::Align::Center);
-        sh_btn_col.append(&make_svg_image(&mut svg_icons, "shapes_group", 24));
-        sh_btn_col.append(&dropdown_arrow(10));
-        shapes_btn.set_child(Some(&sh_btn_col));
-
-        let sh_pop = gtk::Popover::new();
-        let sh_pop_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        sh_pop_box.set_margin_top(8);
-        sh_pop_box.set_margin_bottom(8);
-        sh_pop_box.set_margin_start(8);
-        sh_pop_box.set_margin_end(8);
         let shapes_grid = gtk::Grid::new();
-        shapes_grid.set_row_spacing(3);
-        shapes_grid.set_column_spacing(3);
-        for (i, &kind) in ShapeKind::GALLERY.iter().enumerate() {
+        shapes_grid.set_row_spacing(1);
+        shapes_grid.set_column_spacing(2);
+        for (i, kind) in ShapeKind::ALL.iter().enumerate() {
             let b = gtk::ToggleButton::new();
             b.add_css_class("flat");
-            b.add_css_class("ribbon-tool-btn-lg");
+            b.add_css_class("shape-mini-btn");
+            b.set_focus_on_click(false);
             b.set_tooltip_text(Some(&tr(kind.label_key())));
-            b.set_child(Some(&make_svg_image(&mut svg_icons, kind.icon_key(), 18)));
+            b.set_child(Some(&make_svg_image(&mut svg_icons, kind.icon_key(), 13)));
             let on_tool = cb.on_tool.clone();
             let upd = updating_ui.clone();
-            let p = sh_pop.clone();
-            b.connect_toggled(move |btn| {
-                if !upd.get() && btn.is_active() {
-                    on_tool(Tool::Shape(kind));
-                    p.popdown();
+            let k = *kind;
+            b.connect_toggled(move |tb| {
+                if !upd.get() && tb.is_active() {
+                    on_tool(Tool::Shape(k));
                 }
             });
-            tool_buttons.insert(Tool::Shape(kind), b.clone());
+            tool_buttons.insert(Tool::Shape(*kind), b.clone());
             shapes_grid.attach(&b, (i % 6) as i32, (i / 6) as i32, 1, 1);
         }
-        sh_pop_box.append(&shapes_grid);
-        sh_pop.set_child(Some(&sh_pop_box));
-        shapes_btn.set_popover(Some(&sh_pop));
 
-        // Contextual Outline & Fill (appear cleanly right beside Shapes when Shape tool is active)
-        let shape_style_controls = gtk::Box::new(gtk::Orientation::Vertical, 3);
-        shape_style_controls.set_valign(gtk::Align::Center);
-        shape_style_controls.set_visible(false);
+        let shapes_scroll = gtk::ScrolledWindow::new();
+        shapes_scroll.add_css_class("shapes-gallery-box");
+        shapes_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
+        shapes_scroll.set_vscrollbar_policy(gtk::PolicyType::Automatic);
+        shapes_scroll.set_min_content_width(142);
+        shapes_scroll.set_max_content_width(142);
+        shapes_scroll.set_min_content_height(58);
+        shapes_scroll.set_max_content_height(58);
+        shapes_scroll.set_child(Some(&shapes_grid));
+        shapes_row.append(&shapes_scroll);
+
+        // Stacked Outline ▾ and Fill ▾ controls right next to the shapes box (exact MS Paint 2026!)
+        let style_col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        style_col.set_valign(gtk::Align::Center);
 
         let outline_btn = gtk::MenuButton::new();
         outline_btn.set_has_frame(false);
         outline_btn.add_css_class("ribbon-small-btn");
-        let ol_inner = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        ol_inner.append(&make_svg_image(&mut svg_icons, "outline", 14));
-        ol_inner.append(&gtk::Label::new(Some(&tr("Outline"))));
-        ol_inner.append(&dropdown_arrow(10));
-        outline_btn.set_child(Some(&ol_inner));
-        let ol_pop = gtk::Popover::new();
-        let ol_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        for (lbl, style) in [
-            ("No outline", OutlineStyle::None),
-            ("Solid line", OutlineStyle::Solid),
-            ("Dotted line", OutlineStyle::Dot),
-            ("Dashed line", OutlineStyle::Dash),
-            ("Dash-dot line", OutlineStyle::DashDot),
-        ] {
-            let opt = menu_item_btn(&tr(lbl));
-            let f = cb.on_outline.clone();
-            let p = ol_pop.clone();
-            opt.connect_clicked(move |_| {
-                f(style);
+        outline_btn.set_tooltip_text(Some(&tr("Outline")));
+        let out_in = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+        out_in.append(&make_svg_image(&mut svg_icons, "outline", 14));
+        out_in.append(&make_svg_image(&mut svg_icons, "chevron_down", 9));
+        outline_btn.set_child(Some(&out_in));
+        let out_pop = make_fluent_popover();
+        let out_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        for style in OutlineStyle::ALL {
+            let b = fluent_menu_btn(&mut svg_icons, None, &tr(style.label_key()), None);
+            let on_o = cb.on_outline.clone();
+            let p = out_pop.clone();
+            b.connect_clicked(move |_| {
                 p.popdown();
+                on_o(style);
             });
-            ol_box.append(&opt);
+            out_box.append(&b);
         }
-        ol_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        for (lbl, style) in [
-            ("Crayon", OutlineStyle::Crayon),
-            ("Marker", OutlineStyle::Marker),
-            ("Oil", OutlineStyle::Oil),
-            ("Natural pencil", OutlineStyle::NaturalPencil),
-            ("Watercolor", OutlineStyle::Watercolor),
-        ] {
-            let opt = menu_item_btn(&tr(lbl));
-            let f = cb.on_outline.clone();
-            let p = ol_pop.clone();
-            opt.connect_clicked(move |_| {
-                f(style);
-                p.popdown();
-            });
-            ol_box.append(&opt);
-        }
-        ol_pop.set_child(Some(&ol_box));
-        outline_btn.set_popover(Some(&ol_pop));
+        out_pop.set_child(Some(&out_box));
+        outline_btn.set_popover(Some(&out_pop));
 
         let fill_btn = gtk::MenuButton::new();
         fill_btn.set_has_frame(false);
         fill_btn.add_css_class("ribbon-small-btn");
-        let fl_inner = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        fl_inner.append(&make_svg_image(&mut svg_icons, "fill", 14));
-        fl_inner.append(&gtk::Label::new(Some(&tr("Fill"))));
-        fl_inner.append(&dropdown_arrow(10));
-        fill_btn.set_child(Some(&fl_inner));
-        let fl_pop = gtk::Popover::new();
-        let fl_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        for (lbl, style) in [("No fill", FillStyle::None), ("Solid color", FillStyle::Solid)] {
-            let opt = menu_item_btn(&tr(lbl));
-            let f = cb.on_fill.clone();
-            let p = fl_pop.clone();
-            opt.connect_clicked(move |_| {
-                f(style);
+        fill_btn.set_tooltip_text(Some(&tr("Fill")));
+        let fill_in = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+        fill_in.append(&make_svg_image(&mut svg_icons, "fill", 14));
+        fill_in.append(&make_svg_image(&mut svg_icons, "chevron_down", 9));
+        fill_btn.set_child(Some(&fill_in));
+        let fill_pop = make_fluent_popover();
+        let fill_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        for style in FillStyle::ALL {
+            let b = fluent_menu_btn(&mut svg_icons, None, &tr(style.label_key()), None);
+            let on_f = cb.on_fill.clone();
+            let p = fill_pop.clone();
+            b.connect_clicked(move |_| {
                 p.popdown();
+                on_f(style);
             });
-            fl_box.append(&opt);
+            fill_box.append(&b);
         }
-        fl_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        for (lbl, style) in [
-            ("Crayon", FillStyle::Crayon),
-            ("Marker", FillStyle::Marker),
-            ("Oil", FillStyle::Oil),
-            ("Natural pencil", FillStyle::NaturalPencil),
-            ("Watercolor", FillStyle::Watercolor),
+        fill_pop.set_child(Some(&fill_box));
+        fill_btn.set_popover(Some(&fill_pop));
+
+        style_col.append(&outline_btn);
+        style_col.append(&fill_btn);
+        shapes_row.append(&style_col);
+        bar_row.append(&make_group(&tr("Shapes"), &shapes_row));
+
+        // ======================= 6. COLORS (compact circular MS Paint 2026 palette) =======================
+        let colors_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        colors_row.set_valign(gtk::Align::Center);
+
+        let slots_col = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        slots_col.set_valign(gtk::Align::Center);
+
+        let c1_btn = gtk::ToggleButton::new();
+        c1_btn.add_css_class("flat");
+        c1_btn.add_css_class("color-circle-slot");
+        c1_btn.set_focus_on_click(false);
+        c1_btn.set_active(true);
+        c1_btn.set_tooltip_text(Some(&tr("Color 1")));
+        let color1_img = gtk::Image::from_paintable(Some(&circle_swatch_texture(Rgba::BLACK, 20)));
+        color1_img.set_pixel_size(20);
+        c1_btn.set_child(Some(&color1_img));
+
+        let c2_btn = gtk::ToggleButton::new();
+        c2_btn.add_css_class("flat");
+        c2_btn.add_css_class("color-circle-slot");
+        c2_btn.set_focus_on_click(false);
+        c2_btn.set_group(Some(&c1_btn));
+        c2_btn.set_tooltip_text(Some(&tr("Color 2")));
+        let color2_img = gtk::Image::from_paintable(Some(&circle_swatch_texture(Rgba::WHITE, 20)));
+        color2_img.set_pixel_size(20);
+        c2_btn.set_child(Some(&color2_img));
+
+        {
+            let slot = active_color_slot.clone();
+            c1_btn.connect_toggled(move |b| {
+                if b.is_active() {
+                    slot.set(1);
+                }
+            });
+        }
+        {
+            let slot = active_color_slot.clone();
+            c2_btn.connect_toggled(move |b| {
+                if b.is_active() {
+                    slot.set(2);
+                }
+            });
+        }
+
+        // Double-click Color 1 / Color 2 to open Edit Colors
+        for (btn, sec) in [(&c1_btn, false), (&c2_btn, true)] {
+            let dbl = gtk::GestureClick::new();
+            dbl.set_button(1);
+            let on_ed = cb.on_edit_color.clone();
+            dbl.connect_pressed(move |_, n_press, _, _| {
+                if n_press == 2 {
+                    on_ed(sec);
+                }
+            });
+            btn.add_controller(dbl);
+        }
+
+        slots_col.append(&c1_btn);
+        slots_col.append(&c2_btn);
+        colors_row.append(&slots_col);
+
+        // 10×3 compact circular swatch grid (15px circles!)
+        let sw_grid = gtk::Grid::new();
+        sw_grid.set_row_spacing(2);
+        sw_grid.set_column_spacing(2);
+        sw_grid.set_valign(gtk::Align::Center);
+        for (i, &col) in DEFAULT_PALETTE.iter().enumerate() {
+            let b = make_circle_swatch_btn(
+                col,
+                active_color_slot.clone(),
+                cb.on_color.clone(),
+            );
+            sw_grid.attach(&b, (i % 10) as i32, (i / 10) as i32, 1, 1);
+        }
+
+        // Row 2, Col 0: quick transparent circle swatch
+        let tr_btn = make_circle_swatch_btn(
+            Rgba::TRANSPARENT,
+            active_color_slot.clone(),
+            cb.on_color.clone(),
+        );
+        tr_btn.set_tooltip_text(Some(&tr("Transparent (Alpha 0)")));
+        sw_grid.attach(&tr_btn, 0, 2, 1, 1);
+
+        // Row 2, Col 1..9: 9 custom empty circular color slots
+        let mut custom_swatches: Vec<CustomSwatchEntry> = Vec::with_capacity(9);
+        for i in 1..10 {
+            let cell = Rc::new(Cell::new(None::<Rgba>));
+            let b = gtk::Button::new();
+            b.add_css_class("flat");
+            b.add_css_class("swatch-circle-btn");
+            b.set_focus_on_click(false);
+            let img = gtk::Image::from_paintable(Some(&empty_circle_swatch_texture(15)));
+            img.set_pixel_size(15);
+            b.set_child(Some(&img));
+            {
+                let c = cell.clone();
+                let slot = active_color_slot.clone();
+                let on_col = cb.on_color.clone();
+                let on_ed = cb.on_edit_color.clone();
+                b.connect_clicked(move |_| {
+                    let sec = slot.get() == 2;
+                    if let Some(rgba) = c.get() {
+                        on_col(rgba, sec);
+                    } else {
+                        on_ed(sec);
+                    }
+                });
+            }
+            {
+                let rclick = gtk::GestureClick::new();
+                rclick.set_button(3);
+                let c = cell.clone();
+                let on_col = cb.on_color.clone();
+                rclick.connect_pressed(move |_, _, _, _| {
+                    if let Some(rgba) = c.get() {
+                        on_col(rgba, true);
+                    }
+                });
+                b.add_controller(rclick);
+            }
+            sw_grid.attach(&b, i, 2, 1, 1);
+            custom_swatches.push((b, img, cell));
+        }
+        colors_row.append(&sw_grid);
+
+        // Rainbow Color Wheel + badge button
+        let edit_col_btn = gtk::Button::new();
+        edit_col_btn.add_css_class("flat");
+        edit_col_btn.add_css_class("ribbon-icon-split");
+        edit_col_btn.set_focus_on_click(false);
+        edit_col_btn.set_valign(gtk::Align::Center);
+        edit_col_btn.set_tooltip_text(Some(&tr("Edit colors")));
+        edit_col_btn.set_child(Some(&make_svg_image(&mut svg_icons, "colors", 22)));
+        {
+            let slot = active_color_slot.clone();
+            let on_ed = cb.on_edit_color.clone();
+            edit_col_btn.connect_clicked(move |_| on_ed(slot.get() == 2));
+        }
+        colors_row.append(&edit_col_btn);
+        bar_row.append(&make_group(&tr("Colors"), &colors_row));
+
+        // ======================= 7. AI HUB (Copilot slot — Local ONNX + External/MCP) =======================
+        let ai_btn = gtk::MenuButton::new();
+        ai_btn.set_has_frame(false);
+        ai_btn.add_css_class("fluent-ai-btn");
+        ai_btn.set_valign(gtk::Align::Center);
+        ai_btn.set_tooltip_text(Some(&tr("AI Hub")));
+        let ai_inner = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        ai_inner.set_halign(gtk::Align::Center);
+        ai_inner.append(&make_svg_image(&mut svg_icons, "ai_spark", 20));
+        ai_inner.append(&make_svg_image(&mut svg_icons, "chevron_down", 9));
+        ai_btn.set_child(Some(&ai_inner));
+
+        let ai_pop = make_fluent_popover();
+        let ai_pop_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        ai_pop_box.set_size_request(218, -1);
+
+        let local_hdr = gtk::Label::new(Some(&tr("Local tools")));
+        local_hdr.set_xalign(0.0);
+        local_hdr.add_css_class("fluent-menu-header");
+        ai_pop_box.append(&local_hdr);
+
+        for (icon_key, lbl, act) in [
+            ("background", "Remove background", "remove_background"),
+            ("object_select", "Object select (AI)", "object_select"),
+            ("magic_eraser", "Smart erase", "smart_erase"),
         ] {
-            let opt = menu_item_btn(&tr(lbl));
-            let f = cb.on_fill.clone();
-            let p = fl_pop.clone();
-            opt.connect_clicked(move |_| {
-                f(style);
+            let b = fluent_menu_btn(&mut svg_icons, Some(icon_key), &tr(lbl), None);
+            let a = cb.on_action.clone();
+            let p = ai_pop.clone();
+            b.connect_clicked(move |_| {
                 p.popdown();
+                a(act);
             });
-            fl_box.append(&opt);
+            ai_pop_box.append(&b);
         }
-        fl_pop.set_child(Some(&fl_box));
-        fill_btn.set_popover(Some(&fl_pop));
-
-        shape_style_controls.append(&outline_btn);
-        shape_style_controls.append(&fill_btn);
-
-        shapes_body.append(&shapes_btn);
-        shapes_body.append(&shape_style_controls);
-        bar_row.append(&ribbon_group(&shapes_body, &tr("Shapes")));
-
-        // ======================= 6. SIZE / HARDNESS / OPACITY =======================
-        let size_btn = gtk::MenuButton::new();
-        size_btn.set_has_frame(false);
-        size_btn.add_css_class("ribbon-icon-split");
-        size_btn.set_focus_on_click(false);
-        size_btn.set_valign(gtk::Align::Center);
-        size_btn.set_tooltip_text(Some(&tr("Stroke width")));
-        let sz_inner = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        sz_inner.set_halign(gtk::Align::Center);
-        sz_inner.append(&make_svg_image(&mut svg_icons, "size_wave", 24));
-        sz_inner.append(&dropdown_arrow(10));
-        size_btn.set_child(Some(&sz_inner));
-
-        let sz_pop = gtk::Popover::new();
-        let sz_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        sz_box.set_margin_top(10);
-        sz_box.set_margin_bottom(10);
-        sz_box.set_margin_start(12);
-        sz_box.set_margin_end(12);
-
-        let presets_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        for preset in [1u32, 3, 5, 8, 12, 20, 32] {
-            let b = gtk::Button::with_label(&format!("{preset}"));
-            let on_w = cb.on_width.clone();
-            b.connect_clicked(move |_| on_w(preset));
-            presets_row.append(&b);
-        }
-        sz_box.append(&gtk::Label::new(Some(&tr("Stroke width"))));
-        sz_box.append(&presets_row);
-
-        let custom_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let size_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 1.0, 200.0, 1.0);
-        size_scale.set_value(3.0);
-        size_scale.set_size_request(155, -1);
-        let size_spin = gtk::SpinButton::with_range(1.0, 200.0, 1.0);
-        size_spin.set_value(3.0);
-        custom_row.append(&size_scale);
-        custom_row.append(&size_spin);
-        sz_box.append(&gtk::Label::new(Some(&tr("Custom size (px):"))));
-        sz_box.append(&custom_row);
-
-        let hard_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let hardness_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0);
-        hardness_scale.set_value(100.0);
-        hardness_scale.set_size_request(155, -1);
-        let hardness_lbl = gtk::Label::new(Some("100%"));
-        hardness_lbl.set_width_chars(4);
-        hard_row.append(&hardness_scale);
-        hard_row.append(&hardness_lbl);
-        sz_box.append(&gtk::Label::new(Some(&tr("Edge hardness / falloff:"))));
-        sz_box.append(&hard_row);
-
-        let opac_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let opacity_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 1.0, 100.0, 1.0);
-        opacity_scale.set_value(100.0);
-        opacity_scale.set_size_request(155, -1);
-        let opacity_lbl = gtk::Label::new(Some("100%"));
-        opacity_lbl.set_width_chars(4);
-        opac_row.append(&opacity_scale);
-        opac_row.append(&opacity_lbl);
-        sz_box.append(&gtk::Label::new(Some(&tr("Opacity:"))));
-        sz_box.append(&opac_row);
-
+        ai_pop_box.append(&fluent_sep());
+        let hub_btn = fluent_menu_btn(&mut svg_icons, Some("settings"), &tr("AI Hub…"), None);
         {
-            let on_w = cb.on_width.clone();
-            let upd = updating_ui.clone();
-            size_scale.connect_value_changed(move |sc| {
-                if !upd.get() {
-                    on_w(sc.value().round() as u32);
-                }
+            let a = cb.on_action.clone();
+            let p = ai_pop.clone();
+            hub_btn.connect_clicked(move |_| {
+                p.popdown();
+                a("ai_models");
             });
         }
-        {
-            let on_w = cb.on_width.clone();
-            let upd = updating_ui.clone();
-            size_spin.connect_value_changed(move |sp| {
-                if !upd.get() {
-                    on_w(sp.value().round() as u32);
-                }
-            });
-        }
-        {
-            let on_h = cb.on_hardness.clone();
-            let lbl = hardness_lbl.clone();
-            let upd = updating_ui.clone();
-            hardness_scale.connect_value_changed(move |sc| {
-                let v = sc.value().round() as u8;
-                lbl.set_text(&format!("{v}%"));
-                if !upd.get() {
-                    on_h(v);
-                }
-            });
-        }
-        {
-            let on_o = cb.on_opacity.clone();
-            let lbl = opacity_lbl.clone();
-            let upd = updating_ui.clone();
-            opacity_scale.connect_value_changed(move |sc| {
-                let v = sc.value().round().clamp(1.0, 100.0) as u8;
-                lbl.set_text(&format!("{v}%"));
-                if !upd.get() {
-                    on_o(v);
-                }
-            });
-        }
+        ai_pop_box.append(&hub_btn);
+        ai_pop.set_child(Some(&ai_pop_box));
+        ai_btn.set_popover(Some(&ai_pop));
+        bar_row.append(&make_group(&tr("AI"), &ai_btn));
 
-        sz_pop.set_child(Some(&sz_box));
-        size_btn.set_popover(Some(&sz_pop));
-        bar_row.append(&ribbon_group(&size_btn, &tr("Size")));
-
-        // ======================= 7. COLORS (Circular Windows 11 Fluent palette!) =======================
-        let (colors_body, color1_img, color2_img, custom_swatches) =
-            build_circular_colors_group(&cb, &active_color_slot, &mut svg_icons, fg_hex);
-        bar_row.append(&ribbon_group(&colors_body, &tr("Colors")));
-
-        // ======================= 8. LAYERS (Sleek bordered square toggle like Windows 11 Paint!) =======================
+        // ======================= 8. LAYERS =======================
         let layers_btn = gtk::ToggleButton::new();
         layers_btn.add_css_class("flat");
         layers_btn.add_css_class("fluent-layers-btn");
         layers_btn.set_focus_on_click(false);
         layers_btn.set_valign(gtk::Align::Center);
-        layers_btn.set_halign(gtk::Align::Center);
         layers_btn.set_tooltip_text(Some(&format!("{} (Ctrl+Shift+L)", tr("Layers"))));
-        layers_btn.set_child(Some(&make_svg_image(&mut svg_icons, "layers", 24)));
+        layers_btn.set_child(Some(&make_svg_image(&mut svg_icons, "layers", 19)));
         {
-            let on_ly = cb.on_layers_toggled.clone();
-            layers_btn.connect_toggled(move |b| on_ly(b.is_active()));
+            let on_l = cb.on_layers_toggled.clone();
+            layers_btn.connect_toggled(move |tb| on_l(tb.is_active()));
         }
-        bar_row.append(&ribbon_group(&layers_btn, &tr("Layers")));
+        bar_row.append(&make_group(&tr("Layers"), &layers_btn));
 
-        // ======================= 9. CONTEXTUAL INLINE TEXT CONTROLS (no Apply button!) =======================
-        let text_controls = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        text_controls.set_vexpand(false);
-        text_controls.set_visible(false);
+        // Expanding spacer + tiny right-edge Auto-Hide Toolbar chevron (˅) like MS Paint 2026!
+        let end_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        end_spacer.set_hexpand(true);
+        bar_row.append(&end_spacer);
 
-        let font_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let families = list_system_fonts();
-        let default_font_idx = pick_default_font_index(&families);
-        let default_font = families
-            .get(default_font_idx)
-            .cloned()
-            .unwrap_or_else(|| "Sans".to_string());
-        let family_strs: Vec<&str> = families.iter().map(|s| s.as_str()).collect();
-        let font_dd = gtk::DropDown::from_strings(&family_strs);
-        font_dd.set_selected(default_font_idx as u32);
-        font_dd.set_enable_search(true);
-        font_dd.set_size_request(165, -1);
-
-        let style_row = gtk::Box::new(gtk::Orientation::Horizontal, 3);
-        let font_size_spin = gtk::SpinButton::with_range(6.0, 500.0, 1.0);
-        font_size_spin.set_value(18.0);
-        let bold_btn = gtk::ToggleButton::with_label("B");
-        let italic_btn = gtk::ToggleButton::with_label("I");
-        let under_btn = gtk::ToggleButton::with_label("U");
-        let strike_btn = gtk::ToggleButton::with_label("S");
-        bold_btn.set_tooltip_text(Some(&tr("Bold")));
-        italic_btn.set_tooltip_text(Some(&tr("Italic")));
-        under_btn.set_tooltip_text(Some(&tr("Underline")));
-        strike_btn.set_tooltip_text(Some(&tr("Strikethrough")));
-        for b in [&bold_btn, &italic_btn, &under_btn, &strike_btn] {
-            b.add_css_class("ribbon-tool-btn");
-            b.set_focus_on_click(false);
-        }
-
-        let align_left_btn = gtk::ToggleButton::new();
-        align_left_btn.set_child(Some(&make_svg_image(&mut svg_icons, "align_left", 15)));
-        align_left_btn.set_tooltip_text(Some(&tr("Align left")));
-        align_left_btn.set_active(true);
-
-        let align_center_btn = gtk::ToggleButton::new();
-        align_center_btn.set_child(Some(&make_svg_image(&mut svg_icons, "align_center", 15)));
-        align_center_btn.set_tooltip_text(Some(&tr("Align center")));
-        align_center_btn.set_group(Some(&align_left_btn));
-
-        let align_right_btn = gtk::ToggleButton::new();
-        align_right_btn.set_child(Some(&make_svg_image(&mut svg_icons, "align_right", 15)));
-        align_right_btn.set_tooltip_text(Some(&tr("Align right")));
-        align_right_btn.set_group(Some(&align_left_btn));
-
-        for b in [&align_left_btn, &align_center_btn, &align_right_btn] {
-            b.add_css_class("flat");
-            b.add_css_class("ribbon-tool-btn");
-            b.set_focus_on_click(false);
-        }
-
-        style_row.append(&font_size_spin);
-        style_row.append(&bold_btn);
-        style_row.append(&italic_btn);
-        style_row.append(&under_btn);
-        style_row.append(&strike_btn);
-        style_row.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-        style_row.append(&align_left_btn);
-        style_row.append(&align_center_btn);
-        style_row.append(&align_right_btn);
-        font_col.append(&font_dd);
-        font_col.append(&style_row);
-        text_controls.append(&ribbon_group(&font_col, &tr("Font")));
-
-        let bg_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        let opaque_btn = gtk::ToggleButton::with_label(&tr("Opaque"));
-        let transp_btn = gtk::ToggleButton::with_label(&tr("Transparent"));
-        opaque_btn.add_css_class("ribbon-small-btn");
-        transp_btn.add_css_class("ribbon-small-btn");
-        opaque_btn.set_focus_on_click(false);
-        transp_btn.set_focus_on_click(false);
-        transp_btn.set_group(Some(&opaque_btn));
-        transp_btn.set_active(true);
-        bg_col.append(&opaque_btn);
-        bg_col.append(&transp_btn);
-        text_controls.append(&ribbon_group(&bg_col, &tr("Background")));
-
-        let emit_text = {
-            let fams = Rc::new(families);
-            let fdd = font_dd.clone();
-            let fsp = font_size_spin.clone();
-            let bb = bold_btn.clone();
-            let ib = italic_btn.clone();
-            let ub = under_btn.clone();
-            let sb = strike_btn.clone();
-            let ob = opaque_btn.clone();
-            let ac = align_center_btn.clone();
-            let ar = align_right_btn.clone();
-            let cb_t = cb.on_text_style_changed.clone();
-            Rc::new(move || {
-                let fam = fams
-                    .get(fdd.selected() as usize)
-                    .cloned()
-                    .unwrap_or_else(|| "Sans".to_string());
-                let align = if ac.is_active() {
-                    TextAlign::Center
-                } else if ar.is_active() {
-                    TextAlign::Right
-                } else {
-                    TextAlign::Left
-                };
-                cb_t(TextStyle {
-                    family: fam,
-                    size_pt: fsp.value().round() as i32,
-                    bold: bb.is_active(),
-                    italic: ib.is_active(),
-                    underline: ub.is_active(),
-                    strikethrough: sb.is_active(),
-                    opaque_bg: ob.is_active(),
-                    align,
-                });
-            })
-        };
+        let collapse_btn = gtk::Button::new();
+        collapse_btn.add_css_class("flat");
+        collapse_btn.add_css_class("ribbon-collapse-btn");
+        collapse_btn.set_focus_on_click(false);
+        collapse_btn.set_valign(gtk::Align::End);
+        collapse_btn.set_margin_bottom(3);
+        collapse_btn.set_margin_end(4);
+        collapse_btn.set_tooltip_text(Some(&tr("Automatically hide toolbar")));
+        collapse_btn.set_child(Some(&make_svg_image(&mut svg_icons, "chevron_up", 11)));
         {
-            let e = emit_text.clone();
-            font_dd.connect_selected_notify(move |_| e());
+            let on_hide = cb.on_toggle_auto_hide.clone();
+            collapse_btn.connect_clicked(move |_| on_hide());
         }
-        {
-            let e = emit_text.clone();
-            font_size_spin.connect_value_changed(move |_| e());
-        }
-        for b in [
-            &bold_btn,
-            &italic_btn,
-            &under_btn,
-            &strike_btn,
-            &opaque_btn,
-            &transp_btn,
-            &align_left_btn,
-            &align_center_btn,
-            &align_right_btn,
-        ] {
-            let e = emit_text.clone();
-            b.connect_toggled(move |_| e());
-        }
+        bar_row.append(&collapse_btn);
 
-        bar_row.append(&text_controls);
+        let ribbon_strip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        ribbon_strip.add_css_class("ribbon-bar");
+        ribbon_strip.set_vexpand(false);
+        ribbon_strip.append(&bar_row);
+        root.append(&ribbon_strip);
 
-        for btn in tool_buttons.values() {
-            btn.set_focus_on_click(false);
-        }
-
-        let scroll = gtk::ScrolledWindow::new();
-        scroll.set_vexpand(false);
-        scroll.set_propagate_natural_height(true);
-        scroll.set_vscrollbar_policy(gtk::PolicyType::Never);
-        scroll.set_hscrollbar_policy(gtk::PolicyType::Automatic);
-        scroll.add_css_class("ribbon-bar");
-        scroll.set_child(Some(&bar_row));
-        root.append(&scroll);
+        // ======================= FLOATING CONTEXTUAL TEXT PILL =======================
+        // Mounted directly over the canvas in `window.rs` (just like MS Paint 2026 `v2/f_060.png`!)
+        let (text_pill, default_font) =
+            build_floating_text_pill(&mut svg_icons, cb.on_text_style_changed.clone());
 
         Self {
             root,
+            text_pill,
             layers_btn,
-            text_controls,
-            shape_style_controls,
             tool_buttons,
-            brush_icon,
-            shapes_btn,
             crop_btn,
             outline_btn,
             fill_btn,
-            size_btn,
-            size_scale,
-            size_spin,
             color1_img,
             color2_img,
             active_color_slot,
             custom_swatches,
             default_font,
             svg_icons,
+            brush_previews,
             updating_ui,
         }
     }
 
     pub fn refresh_icons(&self) {
         let dark = is_dark_theme(&self.root);
-        let color = if dark { "#e6eaf2" } else { "#242933" };
+        let fg = if dark { "#e6e6e6" } else { "#242424" };
         for (img, key, size) in &self.svg_icons {
-            img.set_paintable(Some(&glyph_texture(&key.borrow(), *size, color)));
+            img.set_paintable(Some(&glyph_texture(&key.borrow(), *size, fg)));
+        }
+        for (img, style) in &self.brush_previews {
+            img.set_paintable(Some(&brush_preview_texture(*style, 56, 18, fg)));
         }
     }
 
-    pub fn sync_tool(&self, tool: Tool, brush_style: BrushStyle, has_selection: bool) {
+    pub fn sync_tool(&self, tool: Tool, _brush: BrushStyle, has_selection: bool) {
         self.updating_ui.set(true);
         for (&t, btn) in &self.tool_buttons {
-            btn.set_active(t == tool);
+            let want = t == tool;
+            if btn.is_active() != want {
+                btn.set_active(want);
+            }
         }
-        let bkey = brush_style.icon_key();
-        let dark = is_dark_theme(&self.root);
-        let color = if dark { "#e6eaf2" } else { "#242933" };
-        self.brush_icon
-            .set_paintable(Some(&glyph_texture(bkey, 24, color)));
-        if let Some(btn) = self.tool_buttons.get(&Tool::Brush) {
-            btn.set_tooltip_text(Some(&tr(brush_style.label_key())));
-        }
-        if let Some((_, key_cell, _)) = self
-            .svg_icons
-            .iter()
-            .find(|(img, _, _)| img == &self.brush_icon)
-        {
-            *key_cell.borrow_mut() = bkey.to_string();
-        }
-
-        let is_text = tool == Tool::Text;
-        let is_shape = tool.is_shape();
-        self.text_controls.set_visible(is_text);
-        self.shape_style_controls.set_visible(is_shape);
-        if is_shape {
-            self.shapes_btn.add_css_class("suggested-action");
-        } else {
-            self.shapes_btn.remove_css_class("suggested-action");
-        }
-
+        let is_shape = matches!(tool, Tool::Shape(_));
+        self.outline_btn.set_sensitive(is_shape);
+        self.fill_btn
+            .set_sensitive(is_shape || tool == Tool::Bucket);
         self.crop_btn.set_sensitive(has_selection);
-        self.outline_btn.set_sensitive(tool.supports_outline());
-        self.fill_btn.set_sensitive(tool.supports_fill());
-        self.size_btn.set_sensitive(tool.supports_width());
-        self.updating_ui.set(false);
-    }
-
-    pub fn sync_width(&self, width: u32) {
-        self.updating_ui.set(true);
-        self.size_scale.set_value(width as f64);
-        self.size_spin.set_value(width as f64);
-        self.size_btn
-            .set_tooltip_text(Some(&format!("{}: {} px", tr("Stroke width"), width)));
+        self.text_pill.set_visible(tool == Tool::Text);
         self.updating_ui.set(false);
     }
 
     pub fn sync_colors(&self, primary: Rgba, secondary: Rgba) {
         self.color1_img
-            .set_paintable(Some(&circle_swatch_texture(primary, 24)));
+            .set_paintable(Some(&circle_swatch_texture(primary, 20)));
         self.color2_img
-            .set_paintable(Some(&circle_swatch_texture(secondary, 24)));
+            .set_paintable(Some(&circle_swatch_texture(secondary, 20)));
     }
 
     pub fn add_custom_color(&self, color: Rgba) {
-        let target = self
-            .custom_swatches
-            .iter()
-            .skip(1)
-            .find(|(_, _, cell)| cell.get().is_none())
-            .or_else(|| self.custom_swatches.get(1));
-        if let Some((btn, img, cell)) = target {
+        for (btn, img, cell) in &self.custom_swatches {
+            if cell.get() == Some(color) {
+                return;
+            }
+            if cell.get().is_none() {
+                cell.set(Some(color));
+                img.set_paintable(Some(&circle_swatch_texture(color, 15)));
+                btn.set_tooltip_text(Some(&color.to_hex()));
+                return;
+            }
+        }
+        if let Some((btn, img, cell)) = self.custom_swatches.first() {
             cell.set(Some(color));
-            img.set_paintable(Some(&circle_swatch_texture(color, 18)));
-            btn.set_sensitive(true);
-            let tip = if color.a == 255 {
-                color.to_hex()
+            img.set_paintable(Some(&circle_swatch_texture(color, 15)));
+            btn.set_tooltip_text(Some(&color.to_hex()));
+        }
+    }
+}
+
+/// Builds the floating Windows 11 2026 Text Formatting Pill (`[Font ▾] [Size] | [B][I][U][S] | [L][C][R] | [☑ Background fill]`).
+fn build_floating_text_pill(
+    svg_icons: &mut Vec<(gtk::Image, Rc<RefCell<String>>, u32)>,
+    on_text_style_changed: Rc<dyn Fn(TextStyle)>,
+) -> (gtk::Box, String) {
+    let pill = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    pill.add_css_class("text-floating-pill");
+    pill.set_halign(gtk::Align::Center);
+    pill.set_valign(gtk::Align::Start);
+    pill.set_visible(false);
+
+    let font_families = list_system_font_families();
+    let default_font_idx = pick_default_sans_font(&font_families);
+    let default_font = font_families
+        .get(default_font_idx)
+        .cloned()
+        .unwrap_or_else(|| "Sans".to_string());
+    let font_refs: Vec<&str> = font_families.iter().map(|s| s.as_str()).collect();
+    let font_drop = gtk::DropDown::from_strings(&font_refs);
+    font_drop.set_selected(default_font_idx as u32);
+    font_drop.set_size_request(146, -1);
+
+    let font_size = gtk::SpinButton::with_range(6.0, 200.0, 1.0);
+    font_size.set_value(18.0);
+    font_size.set_width_chars(3);
+
+    let bold_btn = gtk::ToggleButton::with_label("B");
+    bold_btn.add_css_class("flat");
+    bold_btn.add_css_class("ribbon-small-btn");
+    bold_btn.set_focus_on_click(false);
+    bold_btn.set_tooltip_text(Some(&tr("Bold")));
+
+    let italic_btn = gtk::ToggleButton::with_label("I");
+    italic_btn.add_css_class("flat");
+    italic_btn.add_css_class("ribbon-small-btn");
+    italic_btn.set_focus_on_click(false);
+    italic_btn.set_tooltip_text(Some(&tr("Italic")));
+
+    let under_btn = gtk::ToggleButton::with_label("U");
+    under_btn.add_css_class("flat");
+    under_btn.add_css_class("ribbon-small-btn");
+    under_btn.set_focus_on_click(false);
+    under_btn.set_tooltip_text(Some(&tr("Underline")));
+
+    let strike_btn = gtk::ToggleButton::with_label("S");
+    strike_btn.add_css_class("flat");
+    strike_btn.add_css_class("ribbon-small-btn");
+    strike_btn.set_focus_on_click(false);
+    strike_btn.set_tooltip_text(Some(&tr("Strikethrough")));
+
+    let make_ico = |icons: &mut Vec<(gtk::Image, Rc<RefCell<String>>, u32)>, key: &str| {
+        let img = gtk::Image::from_paintable(Some(&glyph_texture(key, 14, "#e6e6e6")));
+        img.set_pixel_size(14);
+        icons.push((img.clone(), Rc::new(RefCell::new(key.to_string())), 14));
+        img
+    };
+
+    let align_left_btn = gtk::ToggleButton::new();
+    align_left_btn.add_css_class("flat");
+    align_left_btn.add_css_class("ribbon-small-btn");
+    align_left_btn.set_focus_on_click(false);
+    align_left_btn.set_active(true);
+    align_left_btn.set_tooltip_text(Some(&tr("Align left")));
+    align_left_btn.set_child(Some(&make_ico(svg_icons, "align_left")));
+
+    let align_center_btn = gtk::ToggleButton::new();
+    align_center_btn.add_css_class("flat");
+    align_center_btn.add_css_class("ribbon-small-btn");
+    align_center_btn.set_focus_on_click(false);
+    align_center_btn.set_group(Some(&align_left_btn));
+    align_center_btn.set_tooltip_text(Some(&tr("Align center")));
+    align_center_btn.set_child(Some(&make_ico(svg_icons, "align_center")));
+
+    let align_right_btn = gtk::ToggleButton::new();
+    align_right_btn.add_css_class("flat");
+    align_right_btn.add_css_class("ribbon-small-btn");
+    align_right_btn.set_focus_on_click(false);
+    align_right_btn.set_group(Some(&align_left_btn));
+    align_right_btn.set_tooltip_text(Some(&tr("Align right")));
+    align_right_btn.set_child(Some(&make_ico(svg_icons, "align_right")));
+
+    let bg_fill_chk = gtk::CheckButton::with_label(&tr("Background fill"));
+    bg_fill_chk.set_active(false);
+    bg_fill_chk.set_focus_on_click(false);
+
+    let text_style_state = Rc::new(RefCell::new(TextStyle {
+        family: default_font.clone(),
+        ..TextStyle::default()
+    }));
+    let emit_style = {
+        let st = text_style_state.clone();
+        let fams = Rc::new(font_families);
+        let fd = font_drop.clone();
+        let fs = font_size.clone();
+        let bb = bold_btn.clone();
+        let ib = italic_btn.clone();
+        let ub = under_btn.clone();
+        let sb = strike_btn.clone();
+        let al_c = align_center_btn.clone();
+        let al_r = align_right_btn.clone();
+        let bgc = bg_fill_chk.clone();
+        Rc::new(move || {
+            let mut s = st.borrow_mut();
+            s.family = fams
+                .get(fd.selected() as usize)
+                .cloned()
+                .unwrap_or_else(|| "Sans".to_string());
+            s.size_pt = fs.value().round() as i32;
+            s.bold = bb.is_active();
+            s.italic = ib.is_active();
+            s.underline = ub.is_active();
+            s.strikethrough = sb.is_active();
+            s.align = if al_c.is_active() {
+                TextAlign::Center
+            } else if al_r.is_active() {
+                TextAlign::Right
             } else {
-                format!("{} (alpha: {})", color.to_hex(), color.a)
+                TextAlign::Left
             };
-            btn.set_tooltip_text(Some(&tip));
-        }
-    }
-}
-
-fn build_circular_colors_group(
-    cb: &RibbonCallbacks,
-    active_color_slot: &Rc<Cell<u8>>,
-    svg_icons: &mut Vec<(gtk::Image, Rc<RefCell<String>>, u32)>,
-    fg_hex: &str,
-) -> (gtk::Box, gtk::Image, gtk::Image, Vec<CustomSwatchEntry>) {
-    let colors_body = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    colors_body.set_valign(gtk::Align::Center);
-
-    // Stacked circular Color 1 / Color 2 slots (matching Windows 11 MS Paint!)
-    let active_col = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    active_col.set_valign(gtk::Align::Center);
-
-    let color1_img = gtk::Image::from_paintable(Some(&circle_swatch_texture(Rgba::BLACK, 24)));
-    color1_img.set_pixel_size(24);
-    let color1_btn = gtk::ToggleButton::new();
-    color1_btn.add_css_class("flat");
-    color1_btn.add_css_class("color-circle-slot");
-    color1_btn.set_focus_on_click(false);
-    color1_btn.set_active(true);
-    color1_btn.set_tooltip_text(Some(&tr("Color 1")));
-    color1_btn.set_child(Some(&color1_img));
-
-    let color2_img = gtk::Image::from_paintable(Some(&circle_swatch_texture(Rgba::WHITE, 24)));
-    color2_img.set_pixel_size(24);
-    let color2_btn = gtk::ToggleButton::new();
-    color2_btn.add_css_class("flat");
-    color2_btn.add_css_class("color-circle-slot");
-    color2_btn.set_focus_on_click(false);
-    color2_btn.set_group(Some(&color1_btn));
-    color2_btn.set_tooltip_text(Some(&tr("Color 2")));
-    color2_btn.set_child(Some(&color2_img));
+            s.opaque_bg = bgc.is_active();
+            let snapshot = s.clone();
+            drop(s);
+            on_text_style_changed(snapshot);
+        })
+    };
 
     {
-        let slot = active_color_slot.clone();
-        color1_btn.connect_toggled(move |b| {
+        let e = emit_style.clone();
+        font_drop.connect_selected_notify(move |_| e());
+    }
+    {
+        let e = emit_style.clone();
+        font_size.connect_value_changed(move |_| e());
+    }
+    for tb in [&bold_btn, &italic_btn, &under_btn, &strike_btn] {
+        let e = emit_style.clone();
+        tb.connect_toggled(move |_| e());
+    }
+    for tb in [&align_left_btn, &align_center_btn, &align_right_btn] {
+        let e = emit_style.clone();
+        tb.connect_toggled(move |b| {
             if b.is_active() {
-                slot.set(1);
+                e();
             }
         });
     }
     {
-        let slot = active_color_slot.clone();
-        color2_btn.connect_toggled(move |b| {
-            if b.is_active() {
-                slot.set(2);
-            }
-        });
-    }
-    active_col.append(&color1_btn);
-    active_col.append(&color2_btn);
-
-    // 10×3 circular swatch grid
-    let sw_grid = gtk::Grid::new();
-    sw_grid.set_row_spacing(2);
-    sw_grid.set_column_spacing(3);
-    sw_grid.set_valign(gtk::Align::Center);
-
-    let mut custom_swatches = Vec::new();
-    for i in 0..30usize {
-        let b = gtk::Button::new();
-        b.add_css_class("flat");
-        b.add_css_class("swatch-circle-btn");
-        b.set_focus_on_click(false);
-        let col = DEFAULT_PALETTE
-            .get(i)
-            .copied()
-            .or(if i == 20 { Some(Rgba::TRANSPARENT) } else { None });
-        let cell = Rc::new(Cell::new(col));
-        let tex = match col {
-            Some(c) => circle_swatch_texture(c, 18),
-            None => empty_circle_swatch_texture(18),
-        };
-        let img = gtk::Image::from_paintable(Some(&tex));
-        img.set_pixel_size(18);
-        b.set_child(Some(&img));
-        if let Some(c) = col {
-            if i == 20 {
-                b.set_tooltip_text(Some(&tr("Transparent (Alpha 0)")));
-            } else {
-                b.set_tooltip_text(Some(&c.to_hex()));
-            }
-        } else {
-            b.set_sensitive(false);
-        }
-
-        {
-            let cell_l = cell.clone();
-            let on_c = cb.on_color.clone();
-            let slot = active_color_slot.clone();
-            b.connect_clicked(move |_| {
-                if let Some(c) = cell_l.get() {
-                    on_c(c, slot.get() == 2);
-                }
-            });
-        }
-        {
-            let rclick = gtk::GestureClick::new();
-            rclick.set_button(3);
-            let cell_r = cell.clone();
-            let on_c = cb.on_color.clone();
-            rclick.connect_pressed(move |_, _, _, _| {
-                if let Some(c) = cell_r.get() {
-                    on_c(c, true);
-                }
-            });
-            b.add_controller(rclick);
-        }
-
-        if i >= 20 {
-            custom_swatches.push((b.clone(), img, cell));
-        }
-        sw_grid.attach(&b, (i % 10) as i32, (i / 10) as i32, 1, 1);
+        let e = emit_style.clone();
+        bg_fill_chk.connect_toggled(move |_| e());
     }
 
-    // Vibrant rainbow wheel + badge button for Edit Colors
-    let edit_colors_btn = gtk::Button::new();
-    edit_colors_btn.add_css_class("flat");
-    edit_colors_btn.add_css_class("ribbon-tool-btn-lg");
-    edit_colors_btn.set_focus_on_click(false);
-    edit_colors_btn.set_valign(gtk::Align::Center);
-    edit_colors_btn.set_tooltip_text(Some(&tr("Edit colors")));
-    let ec_img = gtk::Image::from_paintable(Some(&glyph_texture("colors", 28, fg_hex)));
-    ec_img.set_pixel_size(28);
-    svg_icons.push((ec_img.clone(), Rc::new(RefCell::new("colors".to_string())), 28));
-    edit_colors_btn.set_child(Some(&ec_img));
-    {
-        let on_ec = cb.on_edit_color.clone();
-        let slot = active_color_slot.clone();
-        edit_colors_btn.connect_clicked(move |_| on_ec(slot.get() == 2));
-    }
+    let make_vsep = || {
+        let s = gtk::Separator::new(gtk::Orientation::Vertical);
+        s.set_margin_top(3);
+        s.set_margin_bottom(3);
+        s
+    };
 
-    colors_body.append(&active_col);
-    colors_body.append(&sw_grid);
-    colors_body.append(&edit_colors_btn);
-    (colors_body, color1_img, color2_img, custom_swatches)
+    pill.append(&font_drop);
+    pill.append(&font_size);
+    pill.append(&make_vsep());
+    pill.append(&bold_btn);
+    pill.append(&italic_btn);
+    pill.append(&under_btn);
+    pill.append(&strike_btn);
+    pill.append(&make_vsep());
+    pill.append(&align_left_btn);
+    pill.append(&align_center_btn);
+    pill.append(&align_right_btn);
+    pill.append(&make_vsep());
+    pill.append(&bg_fill_chk);
+
+    (pill, default_font)
 }
 
-fn pick_default_font_index(families: &[String]) -> usize {
-    for preferred in [
-        "Segoe UI",
-        "Adwaita Sans",
-        "Cantarell",
-        "Noto Sans",
-        "DejaVu Sans",
-        "Liberation Sans",
-        "Ubuntu",
-        "Sans",
-    ] {
-        if let Some(idx) = families.iter().position(|f| f.eq_ignore_ascii_case(preferred)) {
-            return idx;
-        }
-    }
-    0
+fn make_fluent_popover() -> gtk::Popover {
+    let pop = gtk::Popover::new();
+    pop.set_has_arrow(false);
+    pop.add_css_class("fluent-menu");
+    pop
 }
 
-fn ribbon_group(body: &impl IsA<gtk::Widget>, caption: &str) -> gtk::Box {
-    let outer = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    outer.add_css_class("ribbon-group");
-    outer.set_vexpand(false);
-    let holder = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    holder.set_vexpand(true);
-    holder.set_valign(gtk::Align::Fill);
-    body.set_valign(gtk::Align::Center);
-    body.set_vexpand(true);
-    holder.append(body);
-    outer.append(&holder);
-    let lbl = gtk::Label::new(Some(caption));
-    lbl.add_css_class("ribbon-group-caption");
-    lbl.set_halign(gtk::Align::Center);
-    outer.append(&lbl);
-    outer
+fn fluent_sep() -> gtk::Separator {
+    let s = gtk::Separator::new(gtk::Orientation::Horizontal);
+    s.add_css_class("fluent-menu-sep");
+    s
 }
 
-fn dropdown_arrow(size: i32) -> gtk::Image {
-    let img = gtk::Image::from_icon_name("pan-down-symbolic");
-    img.set_pixel_size(size);
-    img.set_opacity(0.70);
-    img
-}
-
-fn menu_item_btn(label: &str) -> gtk::Button {
-    let b = gtk::Button::with_label(label);
-    b.add_css_class("flat");
-    b.set_halign(gtk::Align::Fill);
-    if let Some(l) = b.child().and_downcast::<gtk::Label>() {
-        l.set_xalign(0.0);
-    }
-    b
-}
-
-fn icon_only_btn(
+fn fluent_menu_btn(
     svg_icons: &mut Vec<(gtk::Image, Rc<RefCell<String>>, u32)>,
-    key: &str,
-    tip: &str,
-    size: u32,
-    fg_hex: &str,
-) -> gtk::Button {
-    let b = gtk::Button::new();
-    b.add_css_class("flat");
-    b.add_css_class("ribbon-tool-btn");
-    b.set_focus_on_click(false);
-    b.set_tooltip_text(Some(tip));
-    let img = gtk::Image::from_paintable(Some(&glyph_texture(key, size, fg_hex)));
-    img.set_pixel_size(size as i32);
-    svg_icons.push((img.clone(), Rc::new(RefCell::new(key.to_string())), size));
-    b.set_child(Some(&img));
-    b
-}
-
-fn small_icon_button(
-    svg_icons: &mut Vec<(gtk::Image, Rc<RefCell<String>>, u32)>,
-    key: &str,
+    icon_key: Option<&str>,
     label: &str,
-    fg_hex: &str,
+    shortcut: Option<&str>,
 ) -> gtk::Button {
     let b = gtk::Button::new();
     b.add_css_class("flat");
-    b.add_css_class("ribbon-small-btn");
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    row.set_halign(gtk::Align::Start);
-    let img = gtk::Image::from_paintable(Some(&glyph_texture(key, 16, fg_hex)));
-    img.set_pixel_size(16);
-    svg_icons.push((img.clone(), Rc::new(RefCell::new(key.to_string())), 16));
-    row.append(&img);
-    row.append(&gtk::Label::new(Some(label)));
+    b.add_css_class("fluent-menu-item");
+    b.set_halign(gtk::Align::Fill);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    if let Some(key) = icon_key {
+        let img = gtk::Image::from_paintable(Some(&glyph_texture(key, 15, "#e6e6e6")));
+        img.set_pixel_size(15);
+        svg_icons.push((img.clone(), Rc::new(RefCell::new(key.to_string())), 15));
+        row.append(&img);
+    }
+    let lbl = gtk::Label::new(Some(label));
+    lbl.set_xalign(0.0);
+    lbl.set_hexpand(true);
+    row.append(&lbl);
+    if let Some(sc) = shortcut {
+        let s = gtk::Label::new(Some(sc));
+        s.add_css_class("fluent-menu-shortcut");
+        row.append(&s);
+    }
     b.set_child(Some(&row));
     b
 }
 
-fn list_system_fonts() -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let _ = gdk::Display::default();
-    let font_map = pangocairo::FontMap::default();
-    for fam in font_map.list_families() {
-        names.push(fam.name().to_string());
+fn fluent_menu_toggle_btn(
+    svg_icons: &mut Vec<(gtk::Image, Rc<RefCell<String>>, u32)>,
+    label: &str,
+    active: bool,
+) -> (gtk::Button, gtk::Image) {
+    let b = gtk::Button::new();
+    b.add_css_class("flat");
+    b.add_css_class("fluent-menu-item");
+    b.set_halign(gtk::Align::Fill);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let chk = gtk::Image::from_paintable(Some(&glyph_texture("check", 14, "#e6e6e6")));
+    chk.set_pixel_size(14);
+    chk.set_opacity(if active { 1.0 } else { 0.0 });
+    svg_icons.push((chk.clone(), Rc::new(RefCell::new("check".to_string())), 14));
+    row.append(&chk);
+    let lbl = gtk::Label::new(Some(label));
+    lbl.set_xalign(0.0);
+    lbl.set_hexpand(true);
+    row.append(&lbl);
+    b.set_child(Some(&row));
+    (b, chk)
+}
+
+fn make_group(title: &str, content: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let g = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    g.add_css_class("ribbon-group");
+    g.set_vexpand(false);
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    top.set_vexpand(true);
+    top.set_halign(gtk::Align::Center);
+    top.set_valign(gtk::Align::Center);
+    top.append(content);
+    let cap = gtk::Label::new(Some(title));
+    cap.add_css_class("ribbon-group-caption");
+    cap.set_halign(gtk::Align::Center);
+    g.append(&top);
+    g.append(&cap);
+    g
+}
+
+fn make_circle_swatch_btn(
+    color: Rgba,
+    active_slot: Rc<Cell<u8>>,
+    on_color: Rc<dyn Fn(Rgba, bool)>,
+) -> gtk::Button {
+    let b = gtk::Button::new();
+    b.add_css_class("flat");
+    b.add_css_class("swatch-circle-btn");
+    b.set_focus_on_click(false);
+    b.set_tooltip_text(Some(&color.to_hex()));
+    let img = gtk::Image::from_paintable(Some(&circle_swatch_texture(color, 15)));
+    img.set_pixel_size(15);
+    b.set_child(Some(&img));
+
+    {
+        let on_c = on_color.clone();
+        b.connect_clicked(move |_| on_c(color, active_slot.get() == 2));
     }
-    names.sort_unstable();
+    {
+        let rclick = gtk::GestureClick::new();
+        rclick.set_button(3);
+        rclick.connect_pressed(move |_, _, _, _| on_color(color, true));
+        b.add_controller(rclick);
+    }
+    b
+}
+
+fn list_system_font_families() -> Vec<String> {
+    let font_map = pangocairo::FontMap::default();
+    let mut names: Vec<String> = font_map
+        .list_families()
+        .into_iter()
+        .map(|f| f.name().to_string())
+        .filter(|n| !n.is_empty())
+        .collect();
+    names.sort_by_key(|a| a.to_lowercase());
     names.dedup();
     if names.is_empty() {
         names.push("Sans".to_string());
     }
     names
+}
+
+fn pick_default_sans_font(families: &[String]) -> usize {
+    for pref in [
+        "Segoe UI",
+        "Calibri",
+        "Sans",
+        "Adwaita Sans",
+        "Noto Sans",
+        "DejaVu Sans",
+        "Liberation Sans",
+        "Ubuntu",
+        "Cantarell",
+    ] {
+        if let Some(pos) = families.iter().position(|f| f.eq_ignore_ascii_case(pref)) {
+            return pos;
+        }
+    }
+    0
 }

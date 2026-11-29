@@ -124,6 +124,34 @@ pub enum OutlineStyle {
 }
 
 impl OutlineStyle {
+    pub const ALL: [Self; 10] = [
+        Self::None,
+        Self::Solid,
+        Self::Dot,
+        Self::Dash,
+        Self::DashDot,
+        Self::Crayon,
+        Self::Marker,
+        Self::Oil,
+        Self::NaturalPencil,
+        Self::Watercolor,
+    ];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::None => "No outline",
+            Self::Solid => "Solid line",
+            Self::Dot => "Dotted line",
+            Self::Dash => "Dashed line",
+            Self::DashDot => "Dash-dot line",
+            Self::Crayon => "Crayon",
+            Self::Marker => "Marker",
+            Self::Oil => "Oil",
+            Self::NaturalPencil => "Natural pencil",
+            Self::Watercolor => "Watercolor",
+        }
+    }
+
     pub fn texture(self) -> Option<MediaTexture> {
         match self {
             Self::Crayon => Some(MediaTexture::Crayon),
@@ -148,6 +176,28 @@ pub enum FillStyle {
 }
 
 impl FillStyle {
+    pub const ALL: [Self; 7] = [
+        Self::None,
+        Self::Solid,
+        Self::Crayon,
+        Self::Marker,
+        Self::Oil,
+        Self::NaturalPencil,
+        Self::Watercolor,
+    ];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::None => "No fill",
+            Self::Solid => "Solid color",
+            Self::Crayon => "Crayon",
+            Self::Marker => "Marker",
+            Self::Oil => "Oil",
+            Self::NaturalPencil => "Natural pencil",
+            Self::Watercolor => "Watercolor",
+        }
+    }
+
     pub fn is_filled(self) -> bool {
         self != Self::None
     }
