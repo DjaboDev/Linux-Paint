@@ -575,15 +575,16 @@ pub fn brush_preview_texture(
     let mut img = ImageBuffer::blank(w, h, Rgba::TRANSPARENT);
     let mut rng = SprayRng::new(0x5A17_BEEF);
 
-    let stroke_w = match style {
-        BrushStyle::Airbrush => 10,
-        BrushStyle::Watercolor => 9,
-        BrushStyle::Marker => 9,
-        BrushStyle::Oil => 8,
-        BrushStyle::Crayon => 8,
-        BrushStyle::NaturalPencil => 5,
-        BrushStyle::Calligraphy1 | BrushStyle::Calligraphy2 => 8,
-        _ => 7,
+    let (stroke_w, hardness, opacity) = match style {
+        // Airbrush computes spray radius = width * 2, so width=2 produces an ~8 px misty S-curve
+        BrushStyle::Airbrush => (2, 25, 42),
+        BrushStyle::Watercolor => (9, 88, 100),
+        BrushStyle::Marker => (9, 88, 100),
+        BrushStyle::Oil => (8, 88, 100),
+        BrushStyle::Crayon => (8, 88, 100),
+        BrushStyle::NaturalPencil => (5, 88, 100),
+        BrushStyle::Calligraphy1 | BrushStyle::Calligraphy2 => (8, 88, 100),
+        _ => (7, 88, 100),
     };
 
     let x0 = 9.0f32;
@@ -610,16 +611,11 @@ pub fn brush_preview_texture(
                 secondary: Rgba::TRANSPARENT,
                 right_button: false,
                 width: stroke_w,
-                hardness: 88,
-                opacity: 100,
+                hardness,
+                opacity,
                 stroke_distance: dist,
             };
             let _ = draw_stroke(&mut img, a, pt, params, &mut rng);
-            // Airbrush needs a couple of extra passes on the preview curve to look rich and visible
-            if style == BrushStyle::Airbrush {
-                let _ = draw_stroke(&mut img, a, pt, params, &mut rng);
-                let _ = draw_stroke(&mut img, a, pt, params, &mut rng);
-            }
             dist += seg;
         }
         prev = Some(pt);

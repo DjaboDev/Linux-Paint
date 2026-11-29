@@ -151,7 +151,7 @@ menubutton.ribbon-split-arrow > button {
 }
 
 button.ribbon-tool-btn,
-togglebutton.ribbon-tool-btn,
+button.toggle.ribbon-tool-btn,
 menubutton.ribbon-tool-btn > button {
     padding: 2px;
     min-width: 26px;
@@ -163,7 +163,7 @@ menubutton.ribbon-tool-btn > button {
 }
 
 button.ribbon-icon-split,
-togglebutton.ribbon-icon-split {
+button.toggle.ribbon-icon-split {
     padding: 3px 6px;
     min-width: 30px;
     min-height: 28px;
@@ -173,7 +173,8 @@ togglebutton.ribbon-icon-split {
     background-image: none;
 }
 
-togglebutton.fluent-layers-btn,
+button.fluent-layers-btn,
+button.toggle.fluent-layers-btn,
 menubutton.fluent-ai-btn > button {
     padding: 4px 8px;
     min-width: 34px;
@@ -197,13 +198,14 @@ menubutton.fluent-ai-btn {
     padding: 2px 3px;
 }
 
-togglebutton.shape-mini-btn,
-togglebutton.flat.shape-mini-btn {
+button.shape-mini-btn,
+button.toggle.shape-mini-btn,
+button.flat.shape-mini-btn {
     padding: 0;
     margin: 0;
-    min-width: 20px;
-    min-height: 17px;
-    border-radius: 3px;
+    min-width: 21px;
+    min-height: 18px;
+    border-radius: 4px;
     border: 1px solid transparent;
     box-shadow: none;
     background-image: none;
@@ -550,32 +552,36 @@ popover.fluent-menu > contents {
 }
 
 button.ribbon-tool-btn:hover,
-togglebutton.ribbon-tool-btn:hover,
+button.toggle.ribbon-tool-btn:hover,
 menubutton.ribbon-tool-btn > button:hover,
 button.ribbon-icon-split:hover,
-togglebutton.ribbon-icon-split:hover,
+button.toggle.ribbon-icon-split:hover,
 button.ribbon-small-btn:hover,
 menubutton.ribbon-small-btn > button:hover,
 menubutton.ribbon-arrow-btn > button:hover,
 menubutton.ribbon-split-arrow > button:hover,
-togglebutton.fluent-layers-btn:hover,
+button.fluent-layers-btn:hover,
 menubutton.fluent-ai-btn > button:hover,
-togglebutton.shape-mini-btn:hover,
+button.shape-mini-btn:hover,
 button.ribbon-collapse-btn:hover {
     background-color: rgba(255, 255, 255, 0.08);
 }
 
-togglebutton.ribbon-tool-btn:checked,
-togglebutton.flat.ribbon-tool-btn:checked,
-togglebutton.ribbon-icon-split:checked,
-togglebutton.flat.ribbon-icon-split:checked,
-togglebutton.fluent-layers-btn:checked,
-togglebutton.flat.fluent-layers-btn:checked,
-togglebutton.shape-mini-btn:checked,
-togglebutton.flat.shape-mini-btn:checked,
-togglebutton.flat.ribbon-small-btn:checked {
-    background-color: rgba(96, 205, 255, 0.16);
-    border: 1px solid rgba(96, 205, 255, 0.65);
+button.ribbon-tool-btn:checked,
+button.toggle.ribbon-tool-btn:checked,
+button.flat.ribbon-tool-btn:checked,
+button.ribbon-icon-split:checked,
+button.toggle.ribbon-icon-split:checked,
+button.flat.ribbon-icon-split:checked,
+button.fluent-layers-btn:checked,
+button.toggle.fluent-layers-btn:checked,
+button.flat.fluent-layers-btn:checked,
+button.shape-mini-btn:checked,
+button.toggle.shape-mini-btn:checked,
+button.flat.shape-mini-btn:checked,
+button.flat.ribbon-small-btn:checked {
+    background-color: rgba(96, 205, 255, 0.20);
+    border: 1px solid rgba(96, 205, 255, 0.78);
     color: #ffffff;
 }
 
@@ -797,32 +803,36 @@ popover.fluent-menu > contents {
 }
 
 button.ribbon-tool-btn:hover,
-togglebutton.ribbon-tool-btn:hover,
+button.toggle.ribbon-tool-btn:hover,
 menubutton.ribbon-tool-btn > button:hover,
 button.ribbon-icon-split:hover,
-togglebutton.ribbon-icon-split:hover,
+button.toggle.ribbon-icon-split:hover,
 button.ribbon-small-btn:hover,
 menubutton.ribbon-small-btn > button:hover,
 menubutton.ribbon-arrow-btn > button:hover,
 menubutton.ribbon-split-arrow > button:hover,
-togglebutton.fluent-layers-btn:hover,
+button.fluent-layers-btn:hover,
 menubutton.fluent-ai-btn > button:hover,
-togglebutton.shape-mini-btn:hover,
+button.shape-mini-btn:hover,
 button.ribbon-collapse-btn:hover {
     background-color: rgba(0, 0, 0, 0.05);
 }
 
-togglebutton.ribbon-tool-btn:checked,
-togglebutton.flat.ribbon-tool-btn:checked,
-togglebutton.ribbon-icon-split:checked,
-togglebutton.flat.ribbon-icon-split:checked,
-togglebutton.fluent-layers-btn:checked,
-togglebutton.flat.fluent-layers-btn:checked,
-togglebutton.shape-mini-btn:checked,
-togglebutton.flat.shape-mini-btn:checked,
-togglebutton.flat.ribbon-small-btn:checked {
-    background-color: rgba(0, 103, 192, 0.12);
-    border: 1px solid rgba(0, 103, 192, 0.58);
+button.ribbon-tool-btn:checked,
+button.toggle.ribbon-tool-btn:checked,
+button.flat.ribbon-tool-btn:checked,
+button.ribbon-icon-split:checked,
+button.toggle.ribbon-icon-split:checked,
+button.flat.ribbon-icon-split:checked,
+button.fluent-layers-btn:checked,
+button.toggle.fluent-layers-btn:checked,
+button.flat.fluent-layers-btn:checked,
+button.shape-mini-btn:checked,
+button.toggle.shape-mini-btn:checked,
+button.flat.shape-mini-btn:checked,
+button.flat.ribbon-small-btn:checked {
+    background-color: rgba(0, 103, 192, 0.14);
+    border: 1px solid rgba(0, 103, 192, 0.68);
     color: #005299;
 }
 
@@ -987,10 +997,10 @@ button.paint-quick-btn, menubutton.paint-quick-btn > button { min-height: 28px; 
 .fluent-menu-item { min-height: 30px; font-size: 14px; padding: 5px 12px; }
 .ribbon-group { padding: 3px 9px 2px 9px; }
 .ribbon-group-caption { font-size: 11.5px; }
-button.ribbon-tool-btn, togglebutton.ribbon-tool-btn, menubutton.ribbon-tool-btn > button { min-width: 30px; min-height: 27px; }
-button.ribbon-icon-split, togglebutton.ribbon-icon-split { min-width: 36px; min-height: 33px; }
-togglebutton.fluent-layers-btn, menubutton.fluent-ai-btn > button { min-width: 40px; min-height: 42px; }
-togglebutton.shape-mini-btn, togglebutton.flat.shape-mini-btn { min-width: 23px; min-height: 20px; }
+button.ribbon-tool-btn, button.toggle.ribbon-tool-btn, menubutton.ribbon-tool-btn > button { min-width: 30px; min-height: 27px; }
+button.ribbon-icon-split, button.toggle.ribbon-icon-split { min-width: 36px; min-height: 33px; }
+button.fluent-layers-btn, menubutton.fluent-ai-btn > button { min-width: 40px; min-height: 42px; }
+button.shape-mini-btn, button.flat.shape-mini-btn { min-width: 24px; min-height: 20px; }
 .color-circle-slot { min-width: 28px; min-height: 28px; }
 .swatch-circle-btn { min-width: 20px; min-height: 20px; }
 .statusbar { min-height: 30px; font-size: 13px; }
@@ -1006,10 +1016,10 @@ button.paint-quick-btn, menubutton.paint-quick-btn > button { min-height: 32px; 
 .fluent-menu-item { min-height: 34px; font-size: 15.5px; padding: 6px 14px; }
 .ribbon-group { padding: 4px 11px 3px 11px; }
 .ribbon-group-caption { font-size: 12.5px; }
-button.ribbon-tool-btn, togglebutton.ribbon-tool-btn, menubutton.ribbon-tool-btn > button { min-width: 35px; min-height: 31px; }
-button.ribbon-icon-split, togglebutton.ribbon-icon-split { min-width: 42px; min-height: 38px; }
-togglebutton.fluent-layers-btn, menubutton.fluent-ai-btn > button { min-width: 46px; min-height: 48px; }
-togglebutton.shape-mini-btn, togglebutton.flat.shape-mini-btn { min-width: 26px; min-height: 23px; }
+button.ribbon-tool-btn, button.toggle.ribbon-tool-btn, menubutton.ribbon-tool-btn > button { min-width: 35px; min-height: 31px; }
+button.ribbon-icon-split, button.toggle.ribbon-icon-split { min-width: 42px; min-height: 38px; }
+button.fluent-layers-btn, menubutton.fluent-ai-btn > button { min-width: 46px; min-height: 48px; }
+button.shape-mini-btn, button.flat.shape-mini-btn { min-width: 27px; min-height: 23px; }
 .color-circle-slot { min-width: 32px; min-height: 32px; }
 .swatch-circle-btn { min-width: 23px; min-height: 23px; }
 .statusbar { min-height: 34px; font-size: 14px; }

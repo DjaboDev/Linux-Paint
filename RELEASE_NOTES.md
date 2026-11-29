@@ -35,18 +35,39 @@
 
 ## Install (Linux x86_64)
 
-```bash
-tar -xzf LinuxPaint-1.0.0-linux-x86_64.tar.gz -C /tmp
-/tmp/LinuxPaint/install.sh
-```
+Choose your preferred package format (all verified with `--self-test` and accompanied by `.sha256` checksums):
 
-Verify checksum:
+- **AppImage (portable)**:
+  ```bash
+  chmod +x LinuxPaint-1.0.0-linux-x86_64.AppImage
+  ./LinuxPaint-1.0.0-linux-x86_64.AppImage
+  ```
+- **Flatpak (sandboxed)**:
+  ```bash
+  flatpak install --user LinuxPaint-1.0.0-linux-x86_64.flatpak
+  flatpak run io.github.DjaboDev.LinuxPaint
+  ```
+- **Debian / Ubuntu / Mint (`.deb`)**:
+  ```bash
+  sudo apt install ./LinuxPaint-1.0.0-linux-x86_64.deb
+  ```
+- **Fedora / RHEL / openSUSE (`.rpm`)**:
+  ```bash
+  sudo dnf install ./LinuxPaint-1.0.0-linux-x86_64.rpm
+  ```
+- **Portable `.tar.gz` (no `sudo`)**:
+  ```bash
+  tar -xzf LinuxPaint-1.0.0-linux-x86_64.tar.gz -C /tmp
+  /tmp/LinuxPaint/install.sh
+  ```
+
+Verify any checksum:
 
 ```bash
-sha256sum -c LinuxPaint-1.0.0-linux-x86_64.tar.gz.sha256
+sha256sum -c LinuxPaint-1.0.0-linux-x86_64.*.sha256
 ```
 
 ## Verification
 - `cargo clippy --workspace --all-targets -- -D warnings`: 0 warnings
 - `cargo test --workspace`: 46/46 automated unit tests passed (`32 paint-core` + `14 paint-cutout`)
-- Packaged headless `--self-test`: passed
+- Packaged headless `--self-test`: passed on `.tar.gz`, `.deb`, `.rpm`, `.AppImage`, and `.flatpak`

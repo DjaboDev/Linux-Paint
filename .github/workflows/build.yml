@@ -7,16 +7,26 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-linux:
+    name: Linux-x86_64
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Install GTK4 & packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev pkg-config dpkg-dev rpm
+          sudo apt-get install -y \
+            libgtk-4-dev pkg-config dpkg-dev rpm cpio flatpak dbus python3-pil curl
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -24,13 +34,54 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Run tests & build packages
+      - name: Install Flatpak GNOME 50 runtime & SDK
+        run: |
+          flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak --user install --noninteractive -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
+
+      - name: Run tests & build all 5 Linux packages (.tar.gz, .deb, .rpm, .AppImage, .flatpak)
+        env:
+          REQUIRE_ALL_PACKAGES: "1"
+          BUILD_APPIMAGE: "1"
         run: |
           chmod +x scripts/package-linux.sh
           ./scripts/package-linux.sh
+          ls -lh release/LinuxPaint-*
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-paint-packages
-          path: release/*
+          path: release/LinuxPaint-*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download verified Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-paint-packages
+          path: artifacts
+
+      - name: Publish all Linux packages to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -lh artifacts/
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" artifacts/LinuxPaint-* --clobber
+            gh release edit "${{ github.ref_name }}" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "${{ github.ref_name }}" artifacts/LinuxPaint-* \
+              --title "Linux Paint ${{ github.ref_name }}" \
+              --notes-file RELEASE_NOTES.md \
+              --verify-tag
+          fi

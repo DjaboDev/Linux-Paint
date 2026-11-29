@@ -54,16 +54,42 @@ A fast, native Linux image editor crafted in **Rust** and **pure GTK4**, combini
 
 ## Installation
 
-### Prebuilt Linux x86_64 Binary (Recommended)
+Download the package for your Linux distribution from [GitHub Releases](https://github.com/DjaboDev/Linux-Paint/releases/latest):
 
-Download `LinuxPaint-1.0.0-linux-x86_64.tar.gz` from the [GitHub Releases](https://github.com/DjaboDev/Linux-Paint/releases/latest) page and run:
+### AppImage (Universal / Portable)
+
+```bash
+chmod +x LinuxPaint-1.0.0-linux-x86_64.AppImage
+./LinuxPaint-1.0.0-linux-x86_64.AppImage
+```
+
+### Flatpak (Sandboxed, includes GNOME GTK4 runtime)
+
+```bash
+flatpak install --user LinuxPaint-1.0.0-linux-x86_64.flatpak
+flatpak run io.github.DjaboDev.LinuxPaint
+```
+
+### Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)
+
+```bash
+sudo apt install ./LinuxPaint-1.0.0-linux-x86_64.deb
+```
+
+### Fedora / RHEL / openSUSE (`.rpm`)
+
+```bash
+sudo dnf install ./LinuxPaint-1.0.0-linux-x86_64.rpm
+```
+
+### Portable Archive (`.tar.gz`, no `sudo` required)
 
 ```bash
 tar -xzf LinuxPaint-1.0.0-linux-x86_64.tar.gz -C /tmp
 /tmp/LinuxPaint/install.sh
 ```
 
-This installs Linux Paint into `~/.local` (no `sudo` required) and adds it to your desktop application launcher (`linux-paint`).
+This installs Linux Paint into `~/.local` and adds it to your desktop application launcher (`linux-paint`).
 
 ### Build from Source
 
@@ -81,7 +107,7 @@ Headless verification self-test:
 cargo run --release -- --self-test
 ```
 
-Package standalone `.tar.gz` (plus `.deb` / `.rpm` when `dpkg-deb` / `rpmbuild` are installed):
+Package all available formats (`.tar.gz`, `.AppImage`, `.deb`, `.rpm`, `.flatpak`):
 
 ```bash
 ./scripts/package-linux.sh

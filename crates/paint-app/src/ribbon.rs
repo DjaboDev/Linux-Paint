@@ -366,8 +366,8 @@ impl Ribbon {
             b.set_child(Some(&make_svg_image(&mut svg_icons, icon_key, 17)));
             let on_tool = cb.on_tool.clone();
             let upd = updating_ui.clone();
-            b.connect_toggled(move |tb| {
-                if !upd.get() && tb.is_active() {
+            b.connect_toggled(move |_| {
+                if !upd.get() {
                     on_tool(tool);
                 }
             });
@@ -414,8 +414,8 @@ impl Ribbon {
         {
             let on_tool = cb.on_tool.clone();
             let upd = updating_ui.clone();
-            brush_btn.connect_toggled(move |b| {
-                if !upd.get() && b.is_active() {
+            brush_btn.connect_toggled(move |_| {
+                if !upd.get() {
                     on_tool(Tool::Brush);
                 }
             });
@@ -496,8 +496,8 @@ impl Ribbon {
             let on_tool = cb.on_tool.clone();
             let upd = updating_ui.clone();
             let k = *kind;
-            b.connect_toggled(move |tb| {
-                if !upd.get() && tb.is_active() {
+            b.connect_toggled(move |_| {
+                if !upd.get() {
                     on_tool(Tool::Shape(k));
                 }
             });
@@ -509,10 +509,10 @@ impl Ribbon {
         shapes_scroll.add_css_class("shapes-gallery-box");
         shapes_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
         shapes_scroll.set_vscrollbar_policy(gtk::PolicyType::Automatic);
-        shapes_scroll.set_min_content_width(142);
-        shapes_scroll.set_max_content_width(142);
-        shapes_scroll.set_min_content_height(58);
-        shapes_scroll.set_max_content_height(58);
+        shapes_scroll.set_min_content_width(156);
+        shapes_scroll.set_max_content_width(156);
+        shapes_scroll.set_min_content_height(64);
+        shapes_scroll.set_max_content_height(64);
         shapes_scroll.set_child(Some(&shapes_grid));
         shapes_row.append(&shapes_scroll);
 
