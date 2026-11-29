@@ -249,8 +249,21 @@ impl ImageBuffer {
     }
 
     pub fn resize_canvas(&self, new_w: u32, new_h: u32, fill: Rgba) -> Result<Self, ImageError> {
+        self.resize_canvas_with_offset(new_w, new_h, 0, 0, fill)
+    }
+
+    /// Resizes the canvas to `(new_w, new_h)` placing the original pixels at `(offset_x, offset_y)`.
+    /// Allows expanding or cropping from ANY of the 8 canvas resize handles (including top & left).
+    pub fn resize_canvas_with_offset(
+        &self,
+        new_w: u32,
+        new_h: u32,
+        offset_x: i32,
+        offset_y: i32,
+        fill: Rgba,
+    ) -> Result<Self, ImageError> {
         let mut out = Self::new_filled(new_w, new_h, fill)?;
-        out.copy_from(self, 0, 0);
+        out.copy_from(self, offset_x, offset_y);
         Ok(out)
     }
 

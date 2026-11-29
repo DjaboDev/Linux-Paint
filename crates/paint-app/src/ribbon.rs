@@ -36,6 +36,7 @@ pub struct RibbonCallbacks {
     pub on_center_canvas: Rc<dyn Fn(bool)>,
     pub on_antialias: Rc<dyn Fn(bool)>,
     pub on_theme: Rc<dyn Fn(ThemeMode)>,
+    pub on_layers_toggled: Rc<dyn Fn(bool)>,
     pub on_text_style_changed: Rc<dyn Fn(TextStyle)>,
 }
 
@@ -45,6 +46,7 @@ type CustomSwatchEntry = (gtk::Button, gtk::Image, Rc<Cell<Option<Rgba>>>);
 pub struct Ribbon {
     pub root: gtk::Box,
     pub tab_home: gtk::ToggleButton,
+    pub layers_btn: gtk::ToggleButton,
     pub text_controls: gtk::Box,
     pub tool_buttons: HashMap<Tool, gtk::ToggleButton>,
     pub brush_icon: gtk::Image,
@@ -736,7 +738,27 @@ impl Ribbon {
         ai_body.append(&erase_btn);
         home_row.append(&ribbon_group(&ai_body, &tr("Cutout")));
 
-        // 9. Contextual Text controls (appear inline right beside Cutout when Text tool is active)
+        // 9. Layers toggle group (matches Windows 11 MS Paint ribbon placement)
+        let layers_btn = gtk::ToggleButton::new();
+        layers_btn.add_css_class("flat");
+        layers_btn.add_css_class("ribbon-large-btn");
+        layers_btn.set_focus_on_click(false);
+        layers_btn.set_valign(gtk::Align::Center);
+        layers_btn.set_tooltip_text(Some(&format!("{} (Ctrl+Shift+L)", tr("Layers"))));
+        let ly_inner = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        ly_inner.set_halign(gtk::Align::Center);
+        ly_inner.set_valign(gtk::Align::Center);
+        ly_inner.append(&make_svg_image(&mut svg_icons, "layers", 22));
+        ly_inner.append(&gtk::Label::new(Some(&tr("Layers"))));
+        layers_btn.set_child(Some(&ly_inner));
+        {
+            let on_ly = cb.on_layers_toggled.clone();
+            layers_btn.connect_toggled(move |b| on_ly(b.is_active()));
+        }
+        home_row.append(&ribbon_group(&layers_btn, &tr("Layers")));
+
+        // 10. Contextual Text controls (appear inline right beside Layers when Text tool is active;
+        // clicking outside the text box commits text automatically, just like MS Paint)
         let text_controls = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         text_controls.set_vexpand(false);
         text_controls.set_visible(false);
@@ -816,16 +838,6 @@ impl Ribbon {
         bg_col.append(&opaque_btn);
         bg_col.append(&transp_btn);
         text_controls.append(&ribbon_group(&bg_col, &tr("Background")));
-
-        let apply_text_btn = gtk::Button::with_label(&tr("Apply text"));
-        apply_text_btn.add_css_class("suggested-action");
-        apply_text_btn.set_focus_on_click(false);
-        apply_text_btn.set_valign(gtk::Align::Center);
-        {
-            let on_act = cb.on_action.clone();
-            apply_text_btn.connect_clicked(move |_| on_act("apply_text"));
-        }
-        text_controls.append(&ribbon_group(&apply_text_btn, &tr("Text")));
 
         // Wire inline text style updates
         let emit_text = {
@@ -1017,6 +1029,7 @@ impl Ribbon {
         Self {
             root,
             tab_home,
+            layers_btn,
             text_controls,
             tool_buttons,
             brush_icon,

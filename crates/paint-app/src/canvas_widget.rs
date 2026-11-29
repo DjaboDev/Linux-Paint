@@ -83,7 +83,7 @@ enum DragMode {
     SelectLasso,
     MoveSelection { orig_x: i32, orig_y: i32 },
     ResizeSelection { handle: SelHandle },
-    ResizeCanvas { horiz: bool, vert: bool, orig_w: u32, orig_h: u32 },
+    ResizeCanvas { handle: SelHandle, orig_rect: Rect },
     TextRect,
 }
 
@@ -100,7 +100,7 @@ pub struct CanvasState {
     last_doc: (i32, i32),
     end_doc: (i32, i32),
     lasso_pts: Vec<(f32, f32)>,
-    resize_preview: Option<(u32, u32)>,
+    resize_preview: Option<Rect>,
     sel_resize_orig: Option<(Rect, ImageBuffer, Option<Vec<u8>>)>,
     shape_edit_orig: Option<ActiveShape>,
     cached_surface: Option<ImageSurface>,
@@ -441,23 +441,13 @@ impl CanvasWorkspace {
         if let Some((wx, wy)) = widget_pos
             && let Some(sh) = selection_handle_at(&st, origin, wx, wy)
                 .or_else(|| active_shape_handle_at(&st, origin, wx, wy))
+                .or_else(|| resize_handle_at(&st, origin, wx, wy))
         {
             let name = match sh {
                 SelHandle::Nw | SelHandle::Se => "nwse-resize",
                 SelHandle::Ne | SelHandle::Sw => "nesw-resize",
                 SelHandle::E | SelHandle::W => "ew-resize",
                 SelHandle::N | SelHandle::S => "ns-resize",
-            };
-            self.drawing_area.set_cursor_from_name(Some(name));
-            return;
-        }
-        if let Some((wx, wy)) = widget_pos
-            && let Some((h, v)) = resize_handle_at(&st, origin, wx, wy)
-        {
-            let name = match (h, v) {
-                (true, true) => "nwse-resize",
-                (true, false) => "ew-resize",
-                _ => "ns-resize",
             };
             self.drawing_area.set_cursor_from_name(Some(name));
             return;
@@ -983,13 +973,23 @@ impl CanvasWorkspace {
                 let _ = cr.stroke();
             }
 
-            // Canvas resize handles (in widget coordinates so size stays crisp)
+            // All 8 canvas resize handles (centered cleanly on all 4 corners and 4 edge midpoints)
             let sw = iw * zoom;
             let sh = ih * zoom;
+            let half = HANDLE_SIZE * 0.5;
             let dark = is_dark_theme(area);
-            for (hx, hy) in [(sw, sh), (sw, sh * 0.5), (sw * 0.5, sh)] {
+            for (hx, hy) in [
+                (0.0, 0.0),
+                (sw * 0.5, 0.0),
+                (sw, 0.0),
+                (sw, sh * 0.5),
+                (sw, sh),
+                (sw * 0.5, sh),
+                (0.0, sh),
+                (0.0, sh * 0.5),
+            ] {
                 cr.set_source_rgb(1.0, 1.0, 1.0);
-                cr.rectangle(hx, hy, HANDLE_SIZE, HANDLE_SIZE);
+                cr.rectangle(hx - half, hy - half, HANDLE_SIZE, HANDLE_SIZE);
                 let _ = cr.fill_preserve();
                 if dark {
                     cr.set_source_rgb(0.45, 0.55, 0.65);
@@ -1000,18 +1000,20 @@ impl CanvasWorkspace {
                 let _ = cr.stroke();
             }
 
-            // Live resize preview rectangle (extends smoothly outside original canvas)
-            if let Some((pw, ph)) = st.resize_preview {
-                let rw = pw as f64 * zoom;
-                let rh = ph as f64 * zoom;
+            // Live resize preview rectangle (supports expanding/cropping from all 8 handles)
+            if let Some(pr) = st.resize_preview {
+                let rx = pr.x as f64 * zoom;
+                let ry = pr.y as f64 * zoom;
+                let rw = pr.w as f64 * zoom;
+                let rh = pr.h as f64 * zoom;
                 cr.set_source_rgb(0.08, 0.08, 0.08);
                 cr.set_line_width(2.5);
-                cr.rectangle(0.0, 0.0, rw, rh);
+                cr.rectangle(rx, ry, rw, rh);
                 let _ = cr.stroke();
                 cr.set_source_rgb(0.56, 0.78, 1.0);
                 cr.set_line_width(1.5);
                 cr.set_dash(&[5.0, 4.0], 0.0);
-                cr.rectangle(0.0, 0.0, rw, rh);
+                cr.rectangle(rx, ry, rw, rh);
                 let _ = cr.stroke();
                 cr.set_dash(&[], 0.0);
             }
@@ -1150,24 +1152,20 @@ impl CanvasWorkspace {
                 return;
             }
 
-            // 2. Check canvas resize handles
+            // 2. Check all 8 canvas resize handles
             if !right
-                && let Some((horiz, vert)) = resize_handle_at(&st, origin, x, y)
+                && let Some(handle) = resize_handle_at(&st, origin, x, y)
             {
+                st.doc.commit_active_shape();
                 st.doc.commit_selection();
-                let orig_w = st.doc.width();
-                let orig_h = st.doc.height();
-                st.drag = DragMode::ResizeCanvas {
-                    horiz,
-                    vert,
-                    orig_w,
-                    orig_h,
-                };
-                st.resize_preview = Some((orig_w, orig_h));
+                let orig_rect = st.doc.rect();
+                st.start_doc = widget_to_doc(&st, origin, x, y);
+                st.drag = DragMode::ResizeCanvas { handle, orig_rect };
+                st.resize_preview = Some(orig_rect);
                 drop(st);
                 ws_press
                     .resize_badge
-                    .set_text(&format!("{orig_w} × {orig_h} px"));
+                    .set_text(&format!("{} × {} px", orig_rect.w, orig_rect.h));
                 ws_press.resize_badge.set_visible(true);
                 ws_press.queue_overlay_redraw();
                 return;
@@ -1369,29 +1367,23 @@ impl CanvasWorkspace {
                     }
                     st.last_doc = pt;
                 }
-                DragMode::ResizeCanvas {
-                    horiz,
-                    vert,
-                    orig_w,
-                    orig_h,
-                } => {
-                    let nw = if horiz {
-                        ((x - origin.0) / st.zoom).round().max(1.0) as u32
-                    } else {
-                        orig_w
-                    };
-                    let nh = if vert {
-                        ((y - origin.1) / st.zoom).round().max(1.0) as u32
-                    } else {
-                        orig_h
-                    };
+                DragMode::ResizeCanvas { handle, orig_rect } => {
+                    let next_rect = compute_resized_selection_bounds(
+                        orig_rect,
+                        handle,
+                        pt,
+                        st.start_doc,
+                        shift,
+                    );
+                    let nw = next_rect.w.max(1) as u32;
+                    let nh = next_rect.h.max(1) as u32;
                     if (nw as usize).saturating_mul(nh as usize) <= MAX_PIXELS {
-                        st.resize_preview = Some((nw, nh));
+                        st.resize_preview = Some(next_rect);
                         ws_upd.resize_badge.set_text(&format!("{nw} × {nh} px"));
-                        let req_w = (nw.max(orig_w) as f64 * st.zoom).round() as i32
+                        let req_w = (nw.max(orig_rect.w as u32) as f64 * st.zoom).round() as i32
                             + (MARGIN * 2.0) as i32
                             + 24;
-                        let req_h = (nh.max(orig_h) as f64 * st.zoom).round() as i32
+                        let req_h = (nh.max(orig_rect.h as u32) as f64 * st.zoom).round() as i32
                             + (MARGIN * 2.0) as i32
                             + 24;
                         drop(st);
@@ -1550,13 +1542,13 @@ impl CanvasWorkspace {
                     let pts = std::mem::take(&mut st.lasso_pts);
                     st.doc.select_lasso(&pts);
                 }
-                DragMode::ResizeCanvas { orig_w, orig_h, .. } => {
+                DragMode::ResizeCanvas { orig_rect, .. } => {
                     let preview = st.resize_preview.take();
                     ws_rel.resize_badge.set_visible(false);
-                    if let Some((nw, nh)) = preview
-                        && (nw, nh) != (orig_w, orig_h)
+                    if let Some(next_rect) = preview
+                        && next_rect != orig_rect
                     {
-                        let _ = st.doc.resize_document(nw, nh, false);
+                        let _ = st.doc.resize_canvas_rect(next_rect);
                         st.invalidate_surface();
                     }
                 }
@@ -1886,20 +1878,8 @@ fn resize_handle_at(
     origin: (f64, f64),
     wx: f64,
     wy: f64,
-) -> Option<(bool, bool)> {
-    let sw = origin.0 + st.doc.width() as f64 * st.zoom;
-    let sh = origin.1 + st.doc.height() as f64 * st.zoom;
-    let handles = [
-        (sw, sh, (true, true)),
-        (sw, origin.1 + st.doc.height() as f64 * st.zoom * 0.5, (true, false)),
-        (origin.0 + st.doc.width() as f64 * st.zoom * 0.5, sh, (false, true)),
-    ];
-    for (hx, hy, axes) in handles {
-        if wx >= hx - 5.0 && wx <= hx + HANDLE_SIZE + 6.0 && wy >= hy - 5.0 && wy <= hy + HANDLE_SIZE + 6.0 {
-            return Some(axes);
-        }
-    }
-    None
+) -> Option<SelHandle> {
+    bounds_handle_at(st.doc.rect(), st.zoom, origin, wx, wy)
 }
 
 struct RulerLayout {

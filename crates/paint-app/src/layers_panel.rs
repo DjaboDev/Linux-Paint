@@ -55,10 +55,16 @@ impl LayersPanel {
         revealer.set_transition_type(gtk::RevealerTransitionType::SlideLeft);
         revealer.set_transition_duration(160);
         revealer.set_reveal_child(false);
+        // Prevent child hexpand from propagating to the horizontal split box, and take 0px when closed!
+        revealer.set_hexpand(false);
+        revealer.set_hexpand_set(true);
+        revealer.set_visible(false);
 
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 6);
         panel.add_css_class("layers-panel");
-        panel.set_size_request(238, -1);
+        panel.set_size_request(248, -1);
+        panel.set_hexpand(false);
+        panel.set_hexpand_set(true);
         panel.set_vexpand(true);
 
         // Header bar
@@ -255,11 +261,17 @@ impl LayersPanel {
     }
 
     pub fn set_visible_panel(&self, open: bool) {
-        self.revealer.set_reveal_child(open);
+        if open {
+            self.revealer.set_visible(true);
+            self.revealer.set_reveal_child(true);
+        } else {
+            self.revealer.set_reveal_child(false);
+            self.revealer.set_visible(false);
+        }
     }
 
     pub fn is_open(&self) -> bool {
-        self.revealer.reveals_child()
+        self.revealer.is_visible() && self.revealer.reveals_child()
     }
 
     /// Rebuilds the layer stack thumbnails and syncs active-layer controls.

@@ -32,7 +32,6 @@ pub struct PaintAppWindow {
     pub workspace: CanvasWorkspace,
     pub ribbon: Rc<Ribbon>,
     pub layers_panel: Rc<LayersPanel>,
-    pub layers_toggle_btn: gtk::ToggleButton,
     pub config: Rc<RefCell<AppConfig>>,
     pub title_label: gtk::Label,
     pub undo_btn: gtk::Button,
@@ -131,7 +130,7 @@ impl PaintAppWindow {
         title_box.append(&sub_label);
         header.set_title_widget(Some(&title_box));
 
-        // Right hamburger menu button + Layers toggle button (matching Windows 11 MS Paint)
+        // Right hamburger menu button
         let menu_btn = gtk::MenuButton::new();
         menu_btn.set_has_frame(false);
         menu_btn.set_icon_name("open-menu-symbolic");
@@ -143,16 +142,6 @@ impl PaintAppWindow {
         main_menu_box.set_margin_start(6);
         main_menu_box.set_margin_end(6);
         header.pack_end(&menu_btn);
-
-        let layers_toggle_btn = gtk::ToggleButton::new();
-        layers_toggle_btn.add_css_class("flat");
-        layers_toggle_btn.set_focus_on_click(false);
-        layers_toggle_btn.set_tooltip_text(Some(&format!("{} (Ctrl+Shift+L)", tr("Layers"))));
-        let l_inner = gtk::Box::new(gtk::Orientation::Horizontal, 5);
-        l_inner.append(&make_hicon(&mut header_icons, "layers"));
-        l_inner.append(&gtk::Label::new(Some(&tr("Layers"))));
-        layers_toggle_btn.set_child(Some(&l_inner));
-        header.pack_end(&layers_toggle_btn);
 
         window.set_titlebar(Some(&header));
 
@@ -437,6 +426,17 @@ impl PaintAppWindow {
                         }
                     })
                 },
+                on_layers_toggled: {
+                    let tc = this_cell.clone();
+                    Rc::new(move |open| {
+                        if let Some(me) = tc.borrow().as_ref().cloned() {
+                            me.layers_panel.set_visible_panel(open);
+                            if open {
+                                me.layers_panel.sync(&me.workspace.state.borrow().doc);
+                            }
+                        }
+                    })
+                },
                 on_text_style_changed: {
                     let tc = this_cell.clone();
                     Rc::new(move |style| {
@@ -667,7 +667,7 @@ impl PaintAppWindow {
                 let tc = this_cell.clone();
                 Rc::new(move || {
                     if let Some(me) = tc.borrow().as_ref().cloned() {
-                        me.layers_toggle_btn.set_active(false);
+                        me.ribbon.layers_btn.set_active(false);
                     }
                 })
             },
@@ -691,7 +691,6 @@ impl PaintAppWindow {
             workspace: workspace.clone(),
             ribbon: ribbon.clone(),
             layers_panel: layers_panel.clone(),
-            layers_toggle_btn: layers_toggle_btn.clone(),
             config,
             title_label,
             undo_btn: undo_btn.clone(),
@@ -721,15 +720,6 @@ impl PaintAppWindow {
         {
             let m = me.clone();
             redo_btn.connect_clicked(move |_| m.handle_action("redo"));
-        }
-        {
-            let m = me.clone();
-            layers_toggle_btn.connect_toggled(move |btn| {
-                m.layers_panel.set_visible_panel(btn.is_active());
-                if btn.is_active() {
-                    m.layers_panel.sync(&m.workspace.state.borrow().doc);
-                }
-            });
         }
 
         // Statusbar zoom controls
@@ -1227,8 +1217,8 @@ impl PaintAppWindow {
             }
             "ai_models" => open_models_manager_dialog(&self.window),
             "toggle_layers" => {
-                let open = !self.layers_toggle_btn.is_active();
-                self.layers_toggle_btn.set_active(open);
+                let open = !self.ribbon.layers_btn.is_active();
+                self.ribbon.layers_btn.set_active(open);
             }
             "shortcuts" => self.show_shortcuts_dialog(),
             "about" => self.show_about_dialog(),

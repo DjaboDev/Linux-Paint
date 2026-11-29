@@ -1398,6 +1398,41 @@ impl Document {
         Ok(())
     }
 
+    /// Resizes the canvas to `new_rect` expressed in original document coordinates.
+    /// Negative `new_rect.x` / `new_rect.y` expands the canvas to the left / top cleanly across all layers.
+    pub fn resize_canvas_rect(&mut self, new_rect: Rect) -> Result<(), ImageError> {
+        if new_rect.w < 1 || new_rect.h < 1 {
+            return Ok(());
+        }
+        let nw = new_rect.w as u32;
+        let nh = new_rect.h as u32;
+        validate_dimensions(nw, nh)?;
+        if new_rect.x == 0 && new_rect.y == 0 && nw == self.width() && nh == self.height() {
+            return Ok(());
+        }
+        self.commit_active_shape();
+        self.commit_selection();
+        let ox = -new_rect.x;
+        let oy = -new_rect.y;
+        let mut next = Vec::with_capacity(self.layers.len());
+        for (i, layer) in self.layers.iter().enumerate() {
+            let bg = if i == 0 {
+                self.secondary
+            } else {
+                Rgba::TRANSPARENT
+            };
+            let img = layer.image.resize_canvas_with_offset(nw, nh, ox, oy, bg)?;
+            let mut nl = layer.clone();
+            nl.image = img;
+            next.push(nl);
+        }
+        self.history
+            .push_document(self.layers.clone(), self.active_layer);
+        self.layers = next;
+        self.dirty = true;
+        Ok(())
+    }
+
     pub fn resize_selection(&mut self, new_bounds: Rect) -> Result<(), ImageError> {
         if !self.has_selection() || new_bounds.w < 1 || new_bounds.h < 1 {
             return Ok(());
@@ -2333,5 +2368,24 @@ mod tests {
         assert_eq!(doc.active_image().get_pixel(0, 0), Rgba::rgb(33, 44, 55));
         assert!(doc.undo());
         assert_eq!(doc.active_image().get_pixel(0, 0), Rgba::WHITE);
+    }
+
+    #[test]
+    fn resize_canvas_rect_expands_from_top_left_and_shifts_all_layers() {
+        let mut doc = Document::new_blank(20, 20, Rgba::WHITE);
+        let red = Rgba::rgb(255, 0, 0);
+        doc.active_image_mut().set_pixel(5, 6, red);
+        doc.add_layer(Some("Top".into()));
+        let blue = Rgba::rgb(0, 0, 255);
+        doc.active_image_mut().set_pixel(10, 12, blue);
+
+        // Expand 10px to the left and 8px to the top -> new size 30x28
+        doc.resize_canvas_rect(Rect::new(-10, -8, 30, 28)).unwrap();
+        assert_eq!((doc.width(), doc.height()), (30, 28));
+        assert_eq!(doc.layers[0].image.get_pixel(15, 14), red);
+        assert_eq!(doc.layers[1].image.get_pixel(20, 20), blue);
+        assert_eq!(doc.layers[1].image.get_pixel(2, 2).a, 0);
+        assert!(doc.undo());
+        assert_eq!((doc.width(), doc.height()), (20, 20));
     }
 }

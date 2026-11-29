@@ -122,10 +122,16 @@ fn main() {
         return;
     }
 
+    let screenshot_out = args
+        .windows(2)
+        .find(|w| w[0] == "--screenshot")
+        .map(|w| PathBuf::from(&w[1]));
+
     let initial_file = args
         .iter()
         .skip(1)
-        .find(|a| !a.starts_with('-'))
+        .filter(|a| !a.starts_with('-'))
+        .find(|a| screenshot_out.as_ref().is_none_or(|p| p.to_str() != Some(a.as_str())))
         .map(PathBuf::from);
 
     let app = gtk::Application::builder()
@@ -138,7 +144,26 @@ fn main() {
     });
 
     app.connect_activate(move |app| {
-        let _win = PaintAppWindow::build(app, initial_file.clone());
+        let win = PaintAppWindow::build(app, initial_file.clone());
+        if let Some(out_path) = screenshot_out.clone() {
+            let w = win.window.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(650), move || {
+                let paintable = gtk::WidgetPaintable::new(Some(&w));
+                let width = w.width().max(1);
+                let height = w.height().max(1);
+                let snapshot = gtk::Snapshot::new();
+                paintable.snapshot(&snapshot, width as f64, height as f64);
+                if let Some(node) = snapshot.to_node()
+                    && let Some(renderer) = gtk::prelude::NativeExt::renderer(&w)
+                {
+                    let bounds =
+                        gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
+                    let tex = renderer.render_texture(&node, Some(&bounds));
+                    let _ = tex.save_to_png(&out_path);
+                }
+                w.close();
+            });
+        }
     });
 
     // Pass only argv[0] to GTK so custom file paths aren't rejected by default flags
