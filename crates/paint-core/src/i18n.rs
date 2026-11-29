@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
@@ -6,7 +6,16 @@ pub enum Language {
     En,
 }
 
-static DETECTED_LANG: OnceLock<Language> = OnceLock::new();
+/// Default application language is English (`0 = En`, `1 = Pt`), changeable at runtime via Settings.
+static ACTIVE_LANG: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_language(lang: Language) {
+    let v = match lang {
+        Language::En => 0,
+        Language::Pt => 1,
+    };
+    ACTIVE_LANG.store(v, Ordering::Relaxed);
+}
 
 pub fn detect_language_from_env() -> Language {
     for key in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
@@ -31,7 +40,11 @@ pub fn language_from_locale(locale: &str) -> Language {
 }
 
 pub fn current_language() -> Language {
-    *DETECTED_LANG.get_or_init(detect_language_from_env)
+    if ACTIVE_LANG.load(Ordering::Relaxed) == 1 {
+        Language::Pt
+    } else {
+        Language::En
+    }
 }
 
 /// Translates an English or Portuguese UI string into the current system language.
@@ -433,6 +446,12 @@ const PAIRS: &[(&str, &str)] = &[
     ("Inclinar", "Skew"),
     ("Desvincular proporção", "Unlock aspect ratio"),
     ("Vincular proporção", "Lock aspect ratio"),
+    ("Escala da interface", "Interface scale"),
+    ("Padrão (100%)", "Default (100%)"),
+    ("Média (115%)", "Medium (115%)"),
+    ("Grande (130%)", "Large (130%)"),
+    ("Idioma", "Language"),
+    ("Reinicie ou aplique para atualizar o idioma.", "Language updated."),
 ];
 
 #[cfg(test)]

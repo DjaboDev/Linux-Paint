@@ -38,6 +38,8 @@ type CustomSwatchEntry = (gtk::Button, gtk::Image, Rc<Cell<Option<Rgba>>>);
 /// Selection (Select + Object Select) | Image (3×2 w/ Crop/RemoveBG, Rotate/Flip, Resize/SmartErase) |
 /// Tools (3×2) | Brushes | Shapes (6×3 inline gallery + Outline/Fill) | Color (circular) | AI | Layers | Collapse (˅).
 /// Also owns the floating contextual Text pill (`text_pill`) mounted over the canvas.
+type BrushRowEntry = (gtk::Button, gtk::Box, gtk::Picture, BrushStyle);
+
 pub struct Ribbon {
     pub root: gtk::Box,
     pub text_pill: gtk::Box,
@@ -52,7 +54,7 @@ pub struct Ribbon {
     pub custom_swatches: Vec<CustomSwatchEntry>,
     pub default_font: String,
     svg_icons: Vec<(gtk::Image, Rc<RefCell<String>>, u32)>,
-    brush_previews: Vec<(gtk::Image, BrushStyle)>,
+    brush_rows: Vec<BrushRowEntry>,
     updating_ui: Rc<Cell<bool>>,
 }
 
@@ -63,7 +65,7 @@ impl Ribbon {
         let updating_ui = Rc::new(Cell::new(false));
         let active_color_slot = Rc::new(Cell::new(1u8));
         let mut svg_icons: Vec<(gtk::Image, Rc<RefCell<String>>, u32)> = Vec::new();
-        let mut brush_previews: Vec<(gtk::Image, BrushStyle)> = Vec::new();
+        let mut brush_rows: Vec<BrushRowEntry> = Vec::new();
         let mut tool_buttons: HashMap<Tool, gtk::ToggleButton> = HashMap::new();
 
         let fg_hex = "#e6e6e6";
@@ -428,23 +430,41 @@ impl Ribbon {
         brush_drop.set_child(Some(&make_svg_image(&mut svg_icons, "chevron_down", 10)));
         let brush_pop = make_fluent_popover();
         let brush_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        brush_box.set_size_request(228, -1);
+        brush_box.set_size_request(290, -1);
         for style in BrushStyle::ALL {
             let b = gtk::Button::new();
             b.add_css_class("flat");
-            b.add_css_class("fluent-menu-item");
+            b.add_css_class("brush-menu-item");
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+
+            // Windows 11 active blue vertical indicator pill on the left edge
+            let indicator = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            indicator.add_css_class("brush-active-pill");
+            indicator.set_valign(gtk::Align::Center);
+            indicator.set_opacity(if style == BrushStyle::Round { 1.0 } else { 0.0 });
+
             let lbl = gtk::Label::new(Some(&tr(style.label_key())));
             lbl.set_xalign(0.0);
             lbl.set_hexpand(true);
-            let prev = gtk::Image::from_paintable(Some(&brush_preview_texture(
-                style, 56, 18, fg_hex,
-            )));
-            prev.set_size_request(56, 18);
-            brush_previews.push((prev.clone(), style));
+
+            // Large 104×28 real-engine wavy stroke preview (1:1 with MS Paint 2026!)
+            let tex = brush_preview_texture(style, 104, 28, fg_hex);
+            let prev = gtk::Picture::for_paintable(&tex);
+            prev.set_size_request(104, 28);
+            prev.set_can_shrink(false);
+            prev.set_content_fit(gtk::ContentFit::Contain);
+            prev.set_valign(gtk::Align::Center);
+
+            row.append(&indicator);
             row.append(&lbl);
             row.append(&prev);
             b.set_child(Some(&row));
+
+            if style == BrushStyle::Round {
+                b.add_css_class("brush-menu-item-active");
+            }
+            brush_rows.push((b.clone(), indicator, prev, style));
+
             let on_b = cb.on_brush_style.clone();
             let p = brush_pop.clone();
             b.connect_clicked(move |_| {
@@ -802,28 +822,40 @@ impl Ribbon {
             custom_swatches,
             default_font,
             svg_icons,
-            brush_previews,
+            brush_rows,
             updating_ui,
         }
     }
 
-    pub fn refresh_icons(&self) {
+    pub fn refresh_icons(&self, scale_factor: f32) {
         let dark = is_dark_theme(&self.root);
         let fg = if dark { "#e6e6e6" } else { "#242424" };
-        for (img, key, size) in &self.svg_icons {
-            img.set_paintable(Some(&glyph_texture(&key.borrow(), *size, fg)));
+        for (img, key, base_size) in &self.svg_icons {
+            let scaled = ((*base_size as f32) * scale_factor).round().max(9.0) as u32;
+            img.set_paintable(Some(&glyph_texture(&key.borrow(), scaled, fg)));
+            img.set_pixel_size(scaled as i32);
         }
-        for (img, style) in &self.brush_previews {
-            img.set_paintable(Some(&brush_preview_texture(*style, 56, 18, fg)));
+        for (_, _, pic, style) in &self.brush_rows {
+            let tex = brush_preview_texture(*style, 104, 28, fg);
+            pic.set_paintable(Some(&tex));
         }
     }
 
-    pub fn sync_tool(&self, tool: Tool, _brush: BrushStyle, has_selection: bool) {
+    pub fn sync_tool(&self, tool: Tool, brush: BrushStyle, has_selection: bool) {
         self.updating_ui.set(true);
         for (&t, btn) in &self.tool_buttons {
             let want = t == tool;
             if btn.is_active() != want {
                 btn.set_active(want);
+            }
+        }
+        for (btn, indicator, _, style) in &self.brush_rows {
+            let active = *style == brush;
+            indicator.set_opacity(if active { 1.0 } else { 0.0 });
+            if active {
+                btn.add_css_class("brush-menu-item-active");
+            } else {
+                btn.remove_css_class("brush-menu-item-active");
             }
         }
         let is_shape = matches!(tool, Tool::Shape(_));

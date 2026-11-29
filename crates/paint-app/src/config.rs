@@ -12,6 +12,42 @@ pub enum ThemeMode {
     Light,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    #[default]
+    En,
+    Pt,
+}
+
+impl From<AppLanguage> for paint_core::i18n::Language {
+    fn from(value: AppLanguage) -> Self {
+        match value {
+            AppLanguage::En => Self::En,
+            AppLanguage::Pt => Self::Pt,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UiScale {
+    #[default]
+    Default,
+    Medium,
+    Large,
+}
+
+impl UiScale {
+    pub fn factor(self) -> f32 {
+        match self {
+            Self::Default => 1.0,
+            Self::Medium => 1.15,
+            Self::Large => 1.30,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiProviderConfig {
@@ -95,6 +131,8 @@ pub struct AppConfig {
     pub height: i32,
     pub maximized: bool,
     pub theme: ThemeMode,
+    pub ui_scale: UiScale,
+    pub language: AppLanguage,
     pub open_directory: Option<PathBuf>,
     pub recent_files: Vec<PathBuf>,
     pub show_rulers: bool,
@@ -114,6 +152,8 @@ impl Default for AppConfig {
             height: 780,
             maximized: false,
             theme: ThemeMode::System,
+            ui_scale: UiScale::Default,
+            language: AppLanguage::En,
             open_directory: None,
             recent_files: Vec::new(),
             show_rulers: false,

@@ -14,13 +14,13 @@ use crate::ai_dialogs::{
 use crate::canvas_overlays::{LeftSlidersCallbacks, LeftToolSliders, ThumbnailPreview};
 use crate::canvas_widget::CanvasWorkspace;
 use crate::color_dialog::open_color_dialog;
-use crate::config::{AppConfig, ThemeMode};
+use crate::config::{AppConfig, AppLanguage, ThemeMode, UiScale};
 use crate::cutout_dialog::open_cutout_dialog;
 use crate::dialogs;
 use crate::icons::glyph_texture;
 use crate::layers_panel::{LayersPanel, LayersPanelCallbacks};
 use crate::ribbon::{Ribbon, RibbonCallbacks};
-use crate::theme::{apply_theme_mode, is_dark_theme, sync_fluent_palette};
+use crate::theme::{apply_theme_mode, apply_ui_scale, is_dark_theme, sync_fluent_palette};
 
 pub const APP_ID: &str = "io.github.DjaboDev.LinuxPaint";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -52,6 +52,7 @@ pub struct PaintAppWindow {
     pub zoom_lbl: gtk::Label,
     pub zoom_scale: gtk::Scale,
     pub file_pop: gtk::Popover,
+    pub edit_pop: gtk::Popover,
     pub view_pop: gtk::Popover,
     pub recent_box: gtk::Box,
     pub rulers_chk_ico: gtk::Image,
@@ -67,8 +68,18 @@ pub struct PaintAppWindow {
 
 impl PaintAppWindow {
     pub fn build(app: &gtk::Application, initial_file: Option<PathBuf>) -> Rc<Self> {
+        Self::build_with_doc(app, initial_file, None)
+    }
+
+    pub fn build_with_doc(
+        app: &gtk::Application,
+        initial_file: Option<PathBuf>,
+        carry_doc: Option<paint_core::Document>,
+    ) -> Rc<Self> {
         let cfg = AppConfig::load();
+        paint_core::i18n::set_language(cfg.language.into());
         apply_theme_mode(cfg.theme);
+        apply_ui_scale(cfg.ui_scale);
 
         let window = gtk::ApplicationWindow::builder()
             .application(app)
@@ -128,6 +139,7 @@ impl PaintAppWindow {
             btn.set_child(Some(&gtk::Label::new(Some(&tr(label)))));
             let pop = gtk::Popover::new();
             pop.set_has_arrow(false);
+            pop.set_autohide(false);
             pop.add_css_class("fluent-menu");
             pop.set_halign(gtk::Align::Start);
             let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 1);
@@ -139,6 +151,80 @@ impl PaintAppWindow {
         let (edit_btn, edit_pop, edit_menu_box) = make_menu_btn("Edit");
         let (view_btn, view_pop, view_menu_box) = make_menu_btn("View");
         let recent_box = gtk::Box::new(gtk::Orientation::Vertical, 1);
+
+        // Windows 11 MenuBar fluidity: hovering over a sibling top menu switches immediately when any menu is open!
+        let top_menus = [
+            (file_btn.clone(), file_pop.clone()),
+            (edit_btn.clone(), edit_pop.clone()),
+            (view_btn.clone(), view_pop.clone()),
+        ];
+        for (idx, (btn, pop)) in top_menus.iter().enumerate() {
+            let others: Vec<gtk::Popover> = top_menus
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != idx)
+                .map(|(_, (_, p))| p.clone())
+                .collect();
+            let my_pop = pop.clone();
+            let motion = gtk::EventControllerMotion::new();
+            motion.connect_enter(move |_, _, _| {
+                if !my_pop.is_visible() && others.iter().any(|p| p.is_visible()) {
+                    for p in &others {
+                        if p.is_visible() {
+                            p.popdown();
+                        }
+                    }
+                    my_pop.popup();
+                }
+            });
+            btn.add_controller(motion);
+
+            let others_show: Vec<gtk::Popover> = top_menus
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != idx)
+                .map(|(_, (_, p))| p.clone())
+                .collect();
+            pop.connect_show(move |_| {
+                for p in &others_show {
+                    if p.is_visible() {
+                        p.popdown();
+                    }
+                }
+            });
+        }
+
+        // Capture-phase click outside menubar / open top menu dismisses it cleanly (replaces autohide grab)
+        {
+            let click_dismiss = gtk::GestureClick::new();
+            click_dismiss.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let win_c = window.clone();
+            let menus_c = top_menus.clone();
+            click_dismiss.connect_pressed(move |_, _, x, y| {
+                let any_open = menus_c.iter().any(|(_, p)| p.is_visible());
+                if !any_open {
+                    return;
+                }
+                let inside = if let Some(picked) = win_c.pick(x, y, gtk::PickFlags::DEFAULT) {
+                    menus_c.iter().any(|(b, p)| {
+                        picked == *b.upcast_ref::<gtk::Widget>()
+                            || picked.is_ancestor(b)
+                            || picked == *p.upcast_ref::<gtk::Widget>()
+                            || picked.is_ancestor(p)
+                    })
+                } else {
+                    false
+                };
+                if !inside {
+                    for (_, p) in &menus_c {
+                        if p.is_visible() {
+                            p.popdown();
+                        }
+                    }
+                }
+            });
+            window.add_controller(click_dismiss);
+        }
 
         let menubar_sep = gtk::Separator::new(gtk::Orientation::Vertical);
         menubar_sep.set_margin_start(3);
@@ -1105,9 +1191,95 @@ impl PaintAppWindow {
             });
         }
         settings_box.append(&theme_drop);
+
+        // Interface Scale selector (Default 100% / Medium 115% / Large 130%)
+        let scale_lbl = gtk::Label::new(Some(&tr("Interface scale")));
+        scale_lbl.set_xalign(0.0);
+        scale_lbl.add_css_class("fluent-menu-header");
+        settings_box.append(&scale_lbl);
+
+        let scale_labels = [
+            tr("Default (100%)"),
+            tr("Medium (115%)"),
+            tr("Large (130%)"),
+        ];
+        let scale_refs: Vec<&str> = scale_labels.iter().map(|s| s.as_str()).collect();
+        let scale_drop = gtk::DropDown::from_strings(&scale_refs);
+        scale_drop.set_selected(match cfg.ui_scale {
+            UiScale::Default => 0,
+            UiScale::Medium => 1,
+            UiScale::Large => 2,
+        });
+        {
+            let tc = this_cell.clone();
+            scale_drop.connect_selected_notify(move |dd| {
+                let sc = match dd.selected() {
+                    1 => UiScale::Medium,
+                    2 => UiScale::Large,
+                    _ => UiScale::Default,
+                };
+                if let Some(me) = tc.borrow().as_ref().cloned() {
+                    apply_ui_scale(sc);
+                    me.config.borrow_mut().ui_scale = sc;
+                    me.config.borrow().save();
+                    let me_ref = me.clone();
+                    glib::idle_add_local_once(move || {
+                        me_ref.refresh_all_icons();
+                    });
+                }
+            });
+        }
+        settings_box.append(&scale_drop);
+
+        // Language selector (English default + Português (Brasil)) with seamless instant reload
+        let lang_lbl = gtk::Label::new(Some(&tr("Language")));
+        lang_lbl.set_xalign(0.0);
+        lang_lbl.add_css_class("fluent-menu-header");
+        settings_box.append(&lang_lbl);
+
+        let lang_drop = gtk::DropDown::from_strings(&["English", "Português (Brasil)"]);
+        lang_drop.set_selected(match cfg.language {
+            AppLanguage::En => 0,
+            AppLanguage::Pt => 1,
+        });
+        {
+            let tc = this_cell.clone();
+            let app_c = app.clone();
+            let pop_c = settings_pop.clone();
+            lang_drop.connect_selected_notify(move |dd| {
+                let lang = if dd.selected() == 1 {
+                    AppLanguage::Pt
+                } else {
+                    AppLanguage::En
+                };
+                if let Some(me) = tc.borrow().as_ref().cloned() {
+                    if me.config.borrow().language == lang {
+                        return;
+                    }
+                    me.workspace.commit_text();
+                    {
+                        let mut cfg = me.config.borrow_mut();
+                        cfg.language = lang;
+                        cfg.save();
+                    }
+                    paint_core::i18n::set_language(lang.into());
+                    pop_c.popdown();
+                    let carried = me.workspace.state.borrow().doc.clone();
+                    // Close old window cleanly without unsaved prompt after opening the localized replacement
+                    me.workspace.state.borrow_mut().doc.dirty = false;
+                    let old_win = me.window.clone();
+                    let app_re = app_c.clone();
+                    glib::idle_add_local_once(move || {
+                        let _ = PaintAppWindow::build_with_doc(&app_re, None, Some(carried));
+                        old_win.close();
+                    });
+                }
+            });
+        }
+        settings_box.append(&lang_drop);
+
         settings_box.append(&make_sep());
         for (ico, lbl, sc, act) in [
-            ("ai_spark", "AI Hub…", None, "ai_models"),
             ("properties", "Keyboard shortcuts…", Some("Ctrl+/"), "shortcuts"),
             ("document", "About Linux Paint", None, "about"),
         ] {
@@ -1404,6 +1576,7 @@ impl PaintAppWindow {
             zoom_lbl,
             zoom_scale: zoom_scale.clone(),
             file_pop: file_pop.clone(),
+            edit_pop: edit_pop.clone(),
             view_pop: view_pop.clone(),
             recent_box,
             rulers_chk_ico,
@@ -1583,12 +1756,15 @@ impl PaintAppWindow {
         }
 
         me.rebuild_recent_menu();
-        me.sync_ui_state();
-        if let Some(p) = initial_file
+        if let Some(doc) = carry_doc {
+            me.workspace.state.borrow_mut().doc = doc;
+            me.workspace.redraw();
+        } else if let Some(p) = initial_file
             && p.is_file()
         {
             me.load_path(&p);
         }
+        me.sync_ui_state();
         window.present();
         me.workspace.drawing_area.grab_focus();
         me
@@ -1696,17 +1872,24 @@ impl PaintAppWindow {
     }
 
     pub fn refresh_all_icons(&self) {
-        let dark = match self.config.borrow().theme {
+        let (theme, ui_scale) = {
+            let cfg = self.config.borrow();
+            (cfg.theme, cfg.ui_scale)
+        };
+        let dark = match theme {
             ThemeMode::Dark => true,
             ThemeMode::Light => false,
             ThemeMode::System => is_dark_theme(&self.window),
         };
         sync_fluent_palette(dark);
         let color = if dark { "#e6e6e6" } else { "#242424" };
+        let scale_factor = ui_scale.factor();
         for (img, key, size) in &self.header_icons {
-            img.set_paintable(Some(&glyph_texture(key, *size, color)));
+            let scaled = ((*size as f32) * scale_factor).round().max(9.0) as u32;
+            img.set_paintable(Some(&glyph_texture(key, scaled, color)));
+            img.set_pixel_size(scaled as i32);
         }
-        self.ribbon.refresh_icons();
+        self.ribbon.refresh_icons(scale_factor);
         self.left_sliders.refresh_icons();
         self.thumbnail.refresh_icons();
         self.layers_panel.sync(&self.workspace.state.borrow().doc);
@@ -2333,6 +2516,16 @@ impl PaintAppWindow {
                     }
                 }
                 gdk::Key::Escape => {
+                    let mut closed_menu = false;
+                    for pop in [&me.file_pop, &me.edit_pop, &me.view_pop] {
+                        if pop.is_visible() {
+                            pop.popdown();
+                            closed_menu = true;
+                        }
+                    }
+                    if closed_menu {
+                        return glib::Propagation::Stop;
+                    }
                     if me.workspace.state.borrow().doc.has_active_shape() {
                         me.workspace.state.borrow_mut().doc.cancel_active_shape();
                         me.workspace.redraw();

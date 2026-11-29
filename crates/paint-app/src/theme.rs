@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use gtk::gdk;
 use gtk::prelude::*;
 
-use crate::config::ThemeMode;
+use crate::config::{ThemeMode, UiScale};
 
 /// Shared compact Fluent layout CSS matched pixel-for-pixel to MS Paint 2026 (Windows 11).
 /// Total top chrome targets ~124-130 px (titlebar ~28 + menubar ~26 + ribbon ~74) and statusbar ~26 px.
@@ -248,38 +248,55 @@ button.ribbon-collapse-btn {
 /* ======================= LEFT VERTICAL FLOATING SLIDERS ======================= */
 .left-slider-pill {
     border-radius: 8px;
-    padding: 7px 4px;
-    margin: 10px 0 10px 10px;
+    padding: 9px 5px;
+    margin: 8px 0 8px 10px;
 }
 
 scale.left-slider-scale {
-    min-height: 112px;
-    min-width: 22px;
-    padding: 2px 0;
+    min-height: 186px;
+    min-width: 24px;
+    padding: 4px 0;
 }
 
-scale.left-slider-scale trough {
-    min-width: 3px;
+scale.left-slider-scale > contents > trough {
+    min-width: 4px;
     border-radius: 999px;
 }
 
-scale.left-slider-scale highlight {
-    min-width: 3px;
+scale.left-slider-scale > contents > trough > highlight {
+    min-width: 4px;
     border-radius: 999px;
 }
 
-scale.left-slider-scale slider {
-    min-width: 12px;
-    min-height: 12px;
+scale.left-slider-scale > contents > trough > slider {
+    min-width: 14px;
+    min-height: 14px;
     border-radius: 999px;
     margin: -5px;
 }
 
 .left-slider-badge {
-    font-size: 10.5px;
+    font-size: 11px;
     font-weight: 500;
-    padding: 2px 6px;
+    padding: 2px 7px;
     border-radius: 5px;
+}
+
+.brush-menu-item {
+    padding: 4px 10px;
+    min-height: 36px;
+    border-radius: 5px;
+    font-size: 13px;
+    border: none;
+    box-shadow: none;
+    background-image: none;
+}
+
+.brush-active-pill {
+    min-width: 3px;
+    min-height: 18px;
+    border-radius: 999px;
+    background-color: #60cdff;
 }
 
 /* ======================= FLOATING CONTEXTUAL TEXT PILL ======================= */
@@ -606,7 +623,9 @@ togglebutton.flat.ribbon-small-btn:checked {
 }
 
 scale.left-slider-scale > contents > trough,
-scale.fluent-zoom-scale > contents > trough {
+scale.vertical.left-slider-scale > contents > trough,
+scale.fluent-zoom-scale > contents > trough,
+scale.horizontal.fluent-zoom-scale > contents > trough {
     background-color: rgba(255, 255, 255, 0.22);
     background-image: none;
     border: none;
@@ -614,18 +633,36 @@ scale.fluent-zoom-scale > contents > trough {
 }
 
 scale.left-slider-scale > contents > trough > highlight,
-scale.fluent-zoom-scale > contents > trough > highlight {
+scale.vertical.left-slider-scale > contents > trough > highlight,
+scale.fluent-zoom-scale > contents > trough > highlight,
+scale.horizontal.fluent-zoom-scale > contents > trough > highlight {
     background-color: #60cdff;
     background-image: none;
     border: none;
 }
 
 scale.left-slider-scale > contents > trough > slider,
-scale.fluent-zoom-scale > contents > trough > slider {
+scale.vertical.left-slider-scale > contents > trough > slider,
+scale.fluent-zoom-scale > contents > trough > slider,
+scale.horizontal.fluent-zoom-scale > contents > trough > slider {
+    background: #60cdff;
     background-color: #60cdff;
     background-image: none;
-    border: 2px solid #2c2c2c;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+    border: 3px solid #3c3c3c;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.brush-menu-item {
+    color: #f0f0f0;
+    background-color: transparent;
+}
+
+.brush-menu-item:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+.brush-menu-item-active {
+    background-color: rgba(255, 255, 255, 0.06);
 }
 
 .layers-add-btn {
@@ -833,7 +870,9 @@ togglebutton.flat.ribbon-small-btn:checked {
 }
 
 scale.left-slider-scale > contents > trough,
-scale.fluent-zoom-scale > contents > trough {
+scale.vertical.left-slider-scale > contents > trough,
+scale.fluent-zoom-scale > contents > trough,
+scale.horizontal.fluent-zoom-scale > contents > trough {
     background-color: rgba(0, 0, 0, 0.18);
     background-image: none;
     border: none;
@@ -841,18 +880,40 @@ scale.fluent-zoom-scale > contents > trough {
 }
 
 scale.left-slider-scale > contents > trough > highlight,
-scale.fluent-zoom-scale > contents > trough > highlight {
+scale.vertical.left-slider-scale > contents > trough > highlight,
+scale.fluent-zoom-scale > contents > trough > highlight,
+scale.horizontal.fluent-zoom-scale > contents > trough > highlight {
     background-color: #0067c0;
     background-image: none;
     border: none;
 }
 
 scale.left-slider-scale > contents > trough > slider,
-scale.fluent-zoom-scale > contents > trough > slider {
+scale.vertical.left-slider-scale > contents > trough > slider,
+scale.fluent-zoom-scale > contents > trough > slider,
+scale.horizontal.fluent-zoom-scale > contents > trough > slider {
+    background: #0067c0;
     background-color: #0067c0;
     background-image: none;
-    border: 2px solid #ffffff;
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+    border: 3px solid #ffffff;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.22);
+}
+
+.brush-active-pill {
+    background-color: #0067c0;
+}
+
+.brush-menu-item {
+    color: #1f1f1f;
+    background-color: transparent;
+}
+
+.brush-menu-item:hover {
+    background-color: rgba(0, 0, 0, 0.05);
+}
+
+.brush-menu-item-active {
+    background-color: rgba(0, 0, 0, 0.04);
 }
 
 .layers-add-btn {
@@ -917,8 +978,47 @@ menubutton.status-zoom-btn > button:hover {
 }
 "#;
 
+const UI_SCALE_MEDIUM_CSS: &str = r#"
+headerbar.paint-headerbar { min-height: 32px; }
+.paint-title-text { font-size: 13.5px; }
+.paint-menubar { min-height: 32px; padding: 2px 8px; }
+menubutton.paint-menu-btn > button { min-height: 28px; padding: 3px 11px; font-size: 14px; }
+button.paint-quick-btn, menubutton.paint-quick-btn > button { min-height: 28px; min-width: 30px; }
+.fluent-menu-item { min-height: 30px; font-size: 14px; padding: 5px 12px; }
+.ribbon-group { padding: 3px 9px 2px 9px; }
+.ribbon-group-caption { font-size: 11.5px; }
+button.ribbon-tool-btn, togglebutton.ribbon-tool-btn, menubutton.ribbon-tool-btn > button { min-width: 30px; min-height: 27px; }
+button.ribbon-icon-split, togglebutton.ribbon-icon-split { min-width: 36px; min-height: 33px; }
+togglebutton.fluent-layers-btn, menubutton.fluent-ai-btn > button { min-width: 40px; min-height: 42px; }
+togglebutton.shape-mini-btn, togglebutton.flat.shape-mini-btn { min-width: 23px; min-height: 20px; }
+.color-circle-slot { min-width: 28px; min-height: 28px; }
+.swatch-circle-btn { min-width: 20px; min-height: 20px; }
+.statusbar { min-height: 30px; font-size: 13px; }
+menubutton.status-zoom-btn > button { min-height: 24px; font-size: 13px; }
+"#;
+
+const UI_SCALE_LARGE_CSS: &str = r#"
+headerbar.paint-headerbar { min-height: 36px; }
+.paint-title-text { font-size: 15px; }
+.paint-menubar { min-height: 36px; padding: 2px 10px; }
+menubutton.paint-menu-btn > button { min-height: 32px; padding: 4px 13px; font-size: 15.5px; }
+button.paint-quick-btn, menubutton.paint-quick-btn > button { min-height: 32px; min-width: 34px; }
+.fluent-menu-item { min-height: 34px; font-size: 15.5px; padding: 6px 14px; }
+.ribbon-group { padding: 4px 11px 3px 11px; }
+.ribbon-group-caption { font-size: 12.5px; }
+button.ribbon-tool-btn, togglebutton.ribbon-tool-btn, menubutton.ribbon-tool-btn > button { min-width: 35px; min-height: 31px; }
+button.ribbon-icon-split, togglebutton.ribbon-icon-split { min-width: 42px; min-height: 38px; }
+togglebutton.fluent-layers-btn, menubutton.fluent-ai-btn > button { min-width: 46px; min-height: 48px; }
+togglebutton.shape-mini-btn, togglebutton.flat.shape-mini-btn { min-width: 26px; min-height: 23px; }
+.color-circle-slot { min-width: 32px; min-height: 32px; }
+.swatch-circle-btn { min-width: 23px; min-height: 23px; }
+.statusbar { min-height: 34px; font-size: 14px; }
+menubutton.status-zoom-btn > button { min-height: 27px; font-size: 14px; }
+"#;
+
 thread_local! {
     static THEME_PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+    static SCALE_PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
 }
 
 pub fn install_css() {
@@ -939,7 +1039,28 @@ pub fn install_css() {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
         );
         THEME_PROVIDER.with(|slot| *slot.borrow_mut() = Some(palette));
+
+        let scale = gtk::CssProvider::new();
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &scale,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 2,
+        );
+        SCALE_PROVIDER.with(|slot| *slot.borrow_mut() = Some(scale));
     }
+}
+
+/// Applies the user-selected interface scale (`Default`, `Medium`, `Large`) live with zero restart.
+pub fn apply_ui_scale(scale: UiScale) {
+    SCALE_PROVIDER.with(|slot| {
+        if let Some(provider) = slot.borrow().as_ref() {
+            provider.load_from_string(match scale {
+                UiScale::Default => "",
+                UiScale::Medium => UI_SCALE_MEDIUM_CSS,
+                UiScale::Large => UI_SCALE_LARGE_CSS,
+            });
+        }
+    });
 }
 
 /// Switches the active Fluent Dark/Light CSS layer to match `dark`.

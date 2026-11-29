@@ -33,11 +33,13 @@ pub struct LeftToolSliders {
     hardness_lbl: gtk::Label,
     icons: Vec<(gtk::Image, &'static str, u32)>,
     updating: Rc<Cell<bool>>,
+    self_changing: Rc<Cell<bool>>,
 }
 
 impl LeftToolSliders {
     pub fn new(cb: LeftSlidersCallbacks) -> Self {
         let updating = Rc::new(Cell::new(false));
+        let self_changing = Rc::new(Cell::new(false));
         let mut icons: Vec<(gtk::Image, &'static str, u32)> = Vec::new();
         let make_ico = |list: &mut Vec<(gtk::Image, &'static str, u32)>,
                         key: &'static str,
@@ -49,79 +51,124 @@ impl LeftToolSliders {
         };
 
         // Outer wrapper holds the vertical pill(s) aligned to the left-center of the workspace
-        let container = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let container = gtk::Box::new(gtk::Orientation::Vertical, 8);
         container.set_halign(gtk::Align::Start);
         container.set_valign(gtk::Align::Center);
         container.set_hexpand(false);
         container.set_vexpand(false);
 
-        // ---- Pill 1: Brush / Tool Size ----
+        // ---- Pill 1: Brush / Tool Size (exact MS Paint 2026 tall vertical slider!) ----
+        let size_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        size_row.set_halign(gtk::Align::Start);
+
         let size_pill = gtk::Box::new(gtk::Orientation::Vertical, 4);
         size_pill.add_css_class("left-slider-pill");
         size_pill.set_halign(gtk::Align::Start);
 
-        let size_ico = make_ico(&mut icons, "size_wave", 15);
+        let size_ico = make_ico(&mut icons, "size_wave", 16);
         size_ico.set_tooltip_text(Some(&tr("Stroke width")));
 
-        // Quadratic slider mapping [0..100] -> [1..200 px] so 1..30px has smooth precision
-        let size_scale = gtk::Scale::with_range(gtk::Orientation::Vertical, 0.0, 100.0, 1.0);
+        // Quadratic slider mapping [0..100] -> [1..200 px] with smooth 0.25 step so the thumb tracks the pointer 1:1
+        let size_scale = gtk::Scale::with_range(gtk::Orientation::Vertical, 0.0, 100.0, 0.25);
         size_scale.add_css_class("left-slider-scale");
         size_scale.set_inverted(true);
+        size_scale.set_has_origin(true);
+        size_scale.set_increments(1.0, 1.0);
         size_scale.set_draw_value(false);
+        size_scale.set_size_request(26, 186);
         size_scale.set_value(width_to_slider(4));
         size_scale.set_tooltip_text(Some(&format!("{}: 4 px", tr("Size"))));
 
         let size_lbl = gtk::Label::new(Some("4px"));
         size_lbl.add_css_class("left-slider-badge");
+        size_lbl.set_valign(gtk::Align::Center);
         size_lbl.set_visible(false);
+        let size_hide_gen = Rc::new(Cell::new(0u32));
 
         {
             let upd = updating.clone();
+            let sc_flag = self_changing.clone();
             let on_w = cb.on_width.clone();
             let lbl = size_lbl.clone();
+            let hide_seq = size_hide_gen.clone();
             size_scale.connect_value_changed(move |sc| {
                 let px = slider_to_width(sc.value());
                 sc.set_tooltip_text(Some(&format!("{}: {px} px", tr("Size"))));
                 lbl.set_text(&format!("{px}px"));
                 if !upd.get() {
+                    lbl.set_visible(true);
+                    let ticket = hide_seq.get().wrapping_add(1);
+                    hide_seq.set(ticket);
+                    let lbl_c = lbl.clone();
+                    let seq_c = hide_seq.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+                        if seq_c.get() == ticket {
+                            lbl_c.set_visible(false);
+                        }
+                    });
+                    sc_flag.set(true);
                     on_w(px);
+                    sc_flag.set(false);
                 }
             });
         }
 
         size_pill.append(&size_ico);
         size_pill.append(&size_scale);
-        size_pill.append(&size_lbl);
+        size_row.append(&size_pill);
+        size_row.append(&size_lbl);
 
         // ---- Pill 2: Opacity + Hardness quick button ----
-        let opacity_section = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        opacity_section.add_css_class("left-slider-pill");
+        let opacity_section = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         opacity_section.set_halign(gtk::Align::Start);
 
-        let op_ico = make_ico(&mut icons, "opacity_drop", 15);
+        let opacity_pill = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        opacity_pill.add_css_class("left-slider-pill");
+        opacity_pill.set_halign(gtk::Align::Start);
+
+        let op_ico = make_ico(&mut icons, "opacity_drop", 16);
         op_ico.set_tooltip_text(Some(&tr("Opacity")));
 
         let opacity_scale = gtk::Scale::with_range(gtk::Orientation::Vertical, 1.0, 100.0, 1.0);
         opacity_scale.add_css_class("left-slider-scale");
         opacity_scale.set_inverted(true);
+        opacity_scale.set_has_origin(true);
+        opacity_scale.set_increments(1.0, 1.0);
         opacity_scale.set_draw_value(false);
+        opacity_scale.set_size_request(26, 186);
         opacity_scale.set_value(100.0);
         opacity_scale.set_tooltip_text(Some(&format!("{}: 100%", tr("Opacity"))));
 
         let opacity_lbl = gtk::Label::new(Some("100%"));
         opacity_lbl.add_css_class("left-slider-badge");
+        opacity_lbl.set_valign(gtk::Align::Center);
         opacity_lbl.set_visible(false);
+        let op_hide_gen = Rc::new(Cell::new(0u32));
 
         {
             let upd = updating.clone();
+            let sc_flag = self_changing.clone();
             let on_o = cb.on_opacity.clone();
             let lbl = opacity_lbl.clone();
+            let hide_seq = op_hide_gen.clone();
             opacity_scale.connect_value_changed(move |sc| {
                 let pct = sc.value().round().clamp(1.0, 100.0) as u8;
                 sc.set_tooltip_text(Some(&format!("{}: {pct}%", tr("Opacity"))));
                 lbl.set_text(&format!("{pct}%"));
                 if !upd.get() {
+                    lbl.set_visible(true);
+                    let ticket = hide_seq.get().wrapping_add(1);
+                    hide_seq.set(ticket);
+                    let lbl_c = lbl.clone();
+                    let seq_c = hide_seq.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+                        if seq_c.get() == ticket {
+                            lbl_c.set_visible(false);
+                        }
+                    });
+                    sc_flag.set(true);
                     on_o(pct);
+                    sc_flag.set(false);
                 }
             });
         }
@@ -131,7 +178,7 @@ impl LeftToolSliders {
         hard_btn.set_has_frame(false);
         hard_btn.add_css_class("ribbon-small-btn");
         hard_btn.set_tooltip_text(Some(&tr("Hardness")));
-        hard_btn.set_child(Some(&make_ico(&mut icons, "hardness", 14)));
+        hard_btn.set_child(Some(&make_ico(&mut icons, "hardness", 15)));
 
         let hard_pop = gtk::Popover::new();
         hard_pop.set_has_arrow(false);
@@ -159,13 +206,16 @@ impl LeftToolSliders {
         hardness_scale.set_value(100.0);
         {
             let upd = updating.clone();
+            let sc_flag = self_changing.clone();
             let on_h = cb.on_hardness.clone();
             let lbl = hardness_lbl.clone();
             hardness_scale.connect_value_changed(move |sc| {
                 let h = sc.value().round().clamp(0.0, 100.0) as u8;
                 lbl.set_text(&format!("{h}%"));
                 if !upd.get() {
+                    sc_flag.set(true);
                     on_h(h);
+                    sc_flag.set(false);
                 }
             });
         }
@@ -174,13 +224,14 @@ impl LeftToolSliders {
         hard_pop.set_child(Some(&hard_box));
         hard_btn.set_popover(Some(&hard_pop));
 
-        opacity_section.append(&op_ico);
-        opacity_section.append(&opacity_scale);
+        opacity_pill.append(&op_ico);
+        opacity_pill.append(&opacity_scale);
+        opacity_pill.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        opacity_pill.append(&hard_btn);
+        opacity_section.append(&opacity_pill);
         opacity_section.append(&opacity_lbl);
-        opacity_section.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        opacity_section.append(&hard_btn);
 
-        container.append(&size_pill);
+        container.append(&size_row);
         container.append(&opacity_section);
 
         Self {
@@ -194,6 +245,7 @@ impl LeftToolSliders {
             hardness_lbl,
             icons,
             updating,
+            self_changing,
         }
     }
 
@@ -206,6 +258,9 @@ impl LeftToolSliders {
         let show_opacity = !matches!(tool, Tool::Eraser);
         self.opacity_section.set_visible(show_opacity);
 
+        if self.self_changing.get() {
+            return;
+        }
         self.updating.set(true);
         self.size_scale.set_value(width_to_slider(width));
         self.size_lbl.set_text(&format!("{width}px"));
@@ -217,6 +272,9 @@ impl LeftToolSliders {
     }
 
     pub fn sync_width(&self, width: u32) {
+        if self.self_changing.get() {
+            return;
+        }
         self.updating.set(true);
         self.size_scale.set_value(width_to_slider(width));
         self.size_lbl.set_text(&format!("{width}px"));

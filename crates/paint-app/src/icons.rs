@@ -246,7 +246,7 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
         "status_file" => r#"<rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M8 8h8 M8 12h8 M8 16h5"/>"#.into(),
         "fit_screen" => r#"<path d="M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5"/>"#.into(),
         "settings" => {
-            r#"<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4 M12 18.8v2.4 M4.9 4.9l1.7 1.7 M17.4 17.4l1.7 1.7 M2.8 12h2.4 M18.8 12h2.4 M4.9 19.1l1.7-1.7 M17.4 6.6l1.7-1.7"/>"#.into()
+            r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>"#.into()
         }
         "export" => {
             r#"<path d="M12 15V4 M8 8l4-4 4 4 M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>"#.into()
@@ -559,66 +559,77 @@ pub fn tool_cursor_texture(size: u32, square: bool) -> gdk::MemoryTexture {
     )
 }
 
-/// Renders an authentic Windows 11 Paint wavy stroke preview for the Brushes dropdown list.
+/// Renders an authentic Windows 11 Paint wavy stroke preview using the real `paint-core` brush engine.
 pub fn brush_preview_texture(
     style: paint_core::BrushStyle,
     width: u32,
     height: u32,
     color_hex: &str,
 ) -> gdk::MemoryTexture {
-    use paint_core::BrushStyle;
-    let w = width.max(32);
-    let h = height.max(14);
-    let stroke_svg = match style {
-        BrushStyle::Round => format!(
-            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="3.6" stroke-linecap="round"/>"#
-        ),
-        BrushStyle::Square => format!(
-            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="3.6" stroke-linecap="square"/>"#
-        ),
-        BrushStyle::Calligraphy1 => format!(
-            r#"<path d="M4 12 C 18 4, 34 18, 52 8" fill="none" stroke="{color_hex}" stroke-width="2.2" stroke-linecap="round"/><path d="M8 10 C 20 5, 32 16, 46 11" fill="none" stroke="{color_hex}" stroke-width="3.8" stroke-linecap="butt" opacity="0.88"/>"#
-        ),
-        BrushStyle::Calligraphy2 => format!(
-            r#"<path d="M4 9 C 18 16, 34 4, 52 12" fill="none" stroke="{color_hex}" stroke-width="2.2" stroke-linecap="round"/><path d="M10 11 C 22 15, 34 5, 48 10" fill="none" stroke="{color_hex}" stroke-width="3.8" stroke-linecap="butt" opacity="0.88"/>"#
-        ),
-        BrushStyle::Airbrush => format!(
-            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="5" stroke-dasharray="1.2 2.4" stroke-linecap="round" opacity="0.52"/><path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="2.2" stroke-dasharray="1 3" stroke-linecap="round" opacity="0.85"/>"#
-        ),
-        BrushStyle::Oil => format!(
-            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="4.4" stroke-linecap="round" opacity="0.85"/><path d="M5 10 C 19 2, 35 18, 51 9" fill="none" stroke="{color_hex}" stroke-width="1.3" opacity="0.4"/>"#
-        ),
-        BrushStyle::Crayon => format!(
-            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="4.2" stroke-dasharray="2.4 1.2 1.2 1.2" stroke-linecap="round" opacity="0.88"/>"#
-        ),
-        BrushStyle::Marker => format!(
-            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="5.2" stroke-linecap="butt" opacity="0.58"/>"#
-        ),
-        BrushStyle::NaturalPencil => format!(
-            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="1.8" stroke-dasharray="3 0.9 1.6 0.8" stroke-linecap="round" opacity="0.82"/>"#
-        ),
-        BrushStyle::Watercolor => format!(
-            r#"<path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="5.8" stroke-linecap="round" opacity="0.32"/><path d="M4 11 C 18 3, 34 19, 52 10" fill="none" stroke="{color_hex}" stroke-width="2.6" stroke-linecap="round" opacity="0.62"/>"#
-        ),
+    use paint_core::brushes::{draw_stroke, SprayRng, StrokeParams};
+    use paint_core::{BrushStyle, EraserShape, ImageBuffer, Tool};
+
+    let w = width.max(64);
+    let h = height.max(22);
+    let stroke_color = Rgba::from_hex(color_hex).unwrap_or(Rgba::WHITE);
+    let mut img = ImageBuffer::blank(w, h, Rgba::TRANSPARENT);
+    let mut rng = SprayRng::new(0x5A17_BEEF);
+
+    let stroke_w = match style {
+        BrushStyle::Airbrush => 10,
+        BrushStyle::Watercolor => 9,
+        BrushStyle::Marker => 9,
+        BrushStyle::Oil => 8,
+        BrushStyle::Crayon => 8,
+        BrushStyle::NaturalPencil => 5,
+        BrushStyle::Calligraphy1 | BrushStyle::Calligraphy2 => 8,
+        _ => 7,
     };
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 20">{stroke_svg}</svg>"#
-    );
-    let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("valid preview size");
-    if let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()) {
-        let sx = w as f32 / tree.size().width();
-        let sy = h as f32 / tree.size().height();
-        resvg::render(
-            &tree,
-            tiny_skia::Transform::from_scale(sx, sy),
-            &mut pixmap.as_mut(),
-        );
+
+    let x0 = 9.0f32;
+    let x1 = (w as f32) - 9.0;
+    let cy = (h as f32) * 0.5;
+    let amp = (h as f32) * 0.24;
+    let steps = 36usize;
+    let mut prev: Option<(i32, i32)> = None;
+    let mut dist = 0.0f32;
+
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let x = x0 + (x1 - x0) * t;
+        // Authentic MS Paint wavy S-curve (rises left, dips right, lifts slightly at tip)
+        let y = cy - amp * (t * TAU).sin();
+        let pt = (x.round() as i32, y.round() as i32);
+        if let Some(a) = prev {
+            let seg = ((pt.0 - a.0) as f32).hypot((pt.1 - a.1) as f32);
+            let params = StrokeParams {
+                tool: Tool::Brush,
+                brush_style: style,
+                eraser_shape: EraserShape::Round,
+                primary: stroke_color,
+                secondary: Rgba::TRANSPARENT,
+                right_button: false,
+                width: stroke_w,
+                hardness: 88,
+                opacity: 100,
+                stroke_distance: dist,
+            };
+            let _ = draw_stroke(&mut img, a, pt, params, &mut rng);
+            // Airbrush needs a couple of extra passes on the preview curve to look rich and visible
+            if style == BrushStyle::Airbrush {
+                let _ = draw_stroke(&mut img, a, pt, params, &mut rng);
+                let _ = draw_stroke(&mut img, a, pt, params, &mut rng);
+            }
+            dist += seg;
+        }
+        prev = Some(pt);
     }
-    let bytes = glib::Bytes::from(pixmap.data());
+
+    let bytes = glib::Bytes::from(img.data());
     gdk::MemoryTexture::new(
         w as i32,
         h as i32,
-        gdk::MemoryFormat::R8g8b8a8Premultiplied,
+        gdk::MemoryFormat::R8g8b8a8,
         &bytes,
         (w * 4) as usize,
     )

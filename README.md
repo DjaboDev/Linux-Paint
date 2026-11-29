@@ -1,29 +1,73 @@
 # Linux Paint
 
-A fast, native Linux image editor combining the complete familiarity of modern MS Paint with exclusive power features — multi-layer OpenRaster (`.ora`) editing, 10 artistic brushes, 24 editable shapes, 0–100% edge hardness, and **100% local ONNX AI tools** (Background Removal, Object Select, and Smart Erase). Written in **Rust** and **pure GTK4** for **Linux (Wayland & X11)**.
+A fast, native Linux image editor crafted in **Rust** and **pure GTK4**, combining the sleek Fluent design and complete familiarity of **modern MS Paint (2026)** with exclusive power features: multi-layer **OpenRaster (`.ora`)** editing, **10 artistic brushes**, **24 editable shapes**, **0–100% edge hardness**, and **100% local ONNX AI tools** (Background Removal, Object Select, and Smart Erase) — with zero cloud uploads, zero accounts, and zero paid subscriptions.
+
+![Linux Paint Dark Mode](screenshots/screenshot_dark.png)
+
+<details>
+<summary>View Light Mode screenshot</summary>
+
+![Linux Paint Light Mode](screenshots/screenshot_light.png)
+
+</details>
+
+---
 
 ## Why Rust + pure GTK4?
 
-- **Adapts naturally across Linux desktops**: uses pure GTK4 with semantic theme colors, native `HeaderBar` (`gtk-decoration-layout`), and `xdg-desktop-portal` dialogs — integrating cleanly with **GNOME**, **KDE Plasma**, **Hyprland / Omarchy**, **Sway**, **XFCE**, **Cinnamon**, and **COSMIC**.
-- **Lightweight and instant**: no Python runtime, no bundled Qt, no OpenCV — instant startup, low RAM usage (compact dirty-rect undo/redo history), and native-speed pixel tools.
-- **100% offline & local AI**: optional ONNX Runtime (`ort`) models live in `~/.cache/LinuxPaint/models/` with a built-in Local AI Model Manager and zero cloud uploads or paid APIs.
+- **Authentic MS Paint 2026 Fluent UX on Linux**: neutral charcoal Fluent Dark (`#1f1f1f` / `#262626` / `#2c2c2c` + `#60cdff`) and Mica Light (`#f3f3f3` / `#fafafa` / `#eef2f6` + `#0067c0`), fluid hover-switching top menus (`File`, `Edit`, `View`), compact single-row Ribbon, floating vertical Size & Opacity sliders on the left edge, slim floating Layers card on the right, and a floating contextual Text formatting pill.
+- **Native Linux desktop integration**: native Wayland & X11, HiDPI / fractional scaling, native OS window controls (`HeaderBar`), `xdg-desktop-portal` file dialogs, Wayland/X11 image clipboard, system fonts via Pango/HarfBuzz with full IME accent support, Drag & Drop, and native printing — working seamlessly across **GNOME**, **KDE Plasma**, **Hyprland / Omarchy**, **Sway**, **XFCE**, **Cinnamon**, and **COSMIC**.
+- **Lightweight and instant**: completely rewritten from Python/PyQt6 into native **Rust** — no Python interpreter, no Qt runtime, no OpenCV, ~17 MB standalone package, instant cold start, and memory-efficient dirty-rect undo/redo history.
+- **100% offline & local AI**: optional ONNX Runtime (`ort`) models stored locally in `~/.cache/LinuxPaint/models/` with a unified **AI Hub** (local ONNX model manager + optional external provider / MCP configuration).
 
-## Features
+---
 
-- **Multi-layer editing & OpenRaster (`.ora`)**: collapsible right-hand Layers panel (`Ctrl+Shift+L`) with live thumbnails, visibility toggles, opacity (`0–100%`), blend modes (`Normal`, `Multiply`, `Screen`, `Overlay`), add/duplicate/reorder/merge-down/flatten, inline rename, full multi-layer Undo/Redo, and standard `.ora` project save/load (interoperable with GIMP, Krita, and Pinta).
+## Highlights & Features
+
+### Modern Fluent Interface (MS Paint 2026 Parity)
+- **Top Menu Bar with Windows-style hover fluidity**: `File` (New, New Transparent, Open, Import to canvas, Recent, Save, Save as PNG/JPEG/BMP/GIF/WebP/Other, Save as project `.ora`, Print, Open containing folder, Set as desktop background, Image properties, Quit), `Edit` (Undo/Redo, Cut/Copy/Paste/Paste from, Select all, Invert selection, Crop, Resize & Skew, Rotate, Flip, Invert colors, Clear), and `View` (Zoom, Rulers, Gridlines, Status bar, Floating Thumbnail preview, Auto-hide toolbar, Center canvas, Smooth edges, Full screen).
+- **Compact Single-Row Ribbon**: `Selection` (Select + dedicated Object Select), `Image` (3×2 grid: Crop / Remove background, Rotate / Flip, Resize & Skew / Smart erase), `Tools` (3×2 colorful Fluent icons), `Brushes` (dropdown with live real-engine wavy stroke previews), `Shapes` (inline scrollable gallery + Outline & Fill), `Colors` (circular Color 1/2 + 10×3 circular swatches + quick transparent + rainbow color wheel), `AI` Hub button, `Layers` toggle, and right-edge Auto-hide chevron.
+- **Floating Left Vertical Sliders**: ergonomic vertical **Size (`1–200 px`)** and **Opacity (`1–100%`)** sliders docked on the left edge of the canvas with live value badges, plus a quick **Hardness (`0–100%`)** popover.
+- **Settings Gear (`⚙`)**: instant **Theme** switching (`System`, `Dark`, `Light`), **Interface Scale** (`Default 100%`, `Medium 115%`, `Large 130%` — zero restart), and **Language** selector (`English` default + `Português (Brasil)` with instant live switch).
+- **Status Bar**: cursor coordinates, active selection size, canvas dimensions, file size, Fit to window button, `100% ▾` zoom preset dropdown, and logarithmic Fluent zoom slider centered at 100%.
+
+### Multi-Layer Engine & OpenRaster (`.ora`)
+- Slim floating right-hand **Layers** card (`Ctrl+Shift+L`) with top circular `+`, clean thumbnails, right-click / `⋮` Fluent context menu (Hide/Show, Duplicate, Merge down, Move up/down, Flatten, Delete, per-layer **Opacity 0–100%**, **Blend Modes** `Normal` / `Multiply` / `Screen` / `Overlay`, and inline Rename), plus a **Canvas Background** quick tile at the bottom.
+- Standard **OpenRaster (`.ora`)** project save/load (`Ctrl+Shift+S` — interoperable with GIMP, Krita, and Pinta), with a clear flatten warning when exporting multi-layer documents to flat formats.
+
+### 10 Artistic Brushes & 24 Editable Shapes
 - **10 Artistic Brushes**: Round, Square, Calligraphy 1 (`/`), Calligraphy 2 (`\`), Airbrush, Oil (with paint depletion), Crayon, Marker, Natural Pencil, and Watercolor — all supporting **1–200 px** width (`[` / `]`), **0–100% edge hardness**, and **1–100% stroke opacity**.
-- **24 Editable Shapes & Textured Media**: Line, **3-step Bezier Curve**, **multi-click Polygon**, Ellipse, Rectangle, Rounded Rectangle, Triangle, Right Triangle, Trapezoid, Diamond, Pentagon, Hexagon, 4 Arrows, 4/5/6-point Stars, 3 Callouts, **Heart**, and **Lightning bolt**. Shapes stay staged and editable after drawing (move, 8-handle resize, live color/width/outline/fill/hardness/opacity restyling; `Enter` commits, `Esc` cancels) with solid, dashed, and textured media outlines/fills (`Crayon`, `Marker`, `Oil`, `Natural pencil`, `Watercolor`).
-- **Selections & Image Transforms**: rectangular and free-form lasso, **8 interactive resize handles** (`Shift` locks aspect ratio), floating selection, transparent selection by Color 2, invert selection, arrow-key nudging, **Resize & Skew (`Ctrl+W`)**, **Image Properties (`Ctrl+E`)** with `px`/`cm`/`in` units, and **selection-scoped flip/rotate/invert/skew**.
-- **Inline Text Tool**: contextual Font/Size/B/I/U/S, **Left/Center/Right alignment**, Opaque/Transparent background directly inside the Home ribbon alongside the full Color palette, plus drag-to-move and corner resize handle on the canvas.
-- **Centered Canvas & View Controls**: centered canvas view toggle, synchronized rulers, 400%+ pixel grid, pointer-anchored zoom (25%–800% with `Ctrl+Wheel`), live canvas resize handles, native printing, Drag & Drop, Wayland/X11 clipboard, real PNG transparency, and flat-format/opaque-export warnings.
-- **Local AI Studio (`100% offline`)**:
-  - **Background Removal**: edge detection, magic selection, local **BiRefNet General Lite** ONNX AI, Keep/Remove brushes, pure-Rust GrabCut refinement, feathering, expand/contract, and exact 2D distance-transform halo decontamination.
-  - **Object Select (AI)**: click-to-select objects (left-click include, right-click exclude) powered by local **MobileSAM** ONNX (with instant pure-Rust GrabCut fallback), turning any object directly into a floating selection or erasing it in one click.
-  - **Smart Erase (AI)**: paint over unwanted objects or blemishes and seamlessly erase them locally with **LaMa ONNX** inpainting (with smart ROI cropping, feathered blending, and instant harmonic diffusion fallback).
+- **24 Editable Shapes**: Line, **3-step Bezier Curve**, **multi-click Polygon**, Ellipse, Rectangle, Rounded Rectangle, Triangle, Right Triangle, Trapezoid, Diamond, Pentagon, Hexagon, 4 Arrows, 4/5/6-point Stars, 3 Callouts, **Heart**, and **Lightning bolt**. Shapes remain live and editable after dragging (8 resize handles, drag-to-move, live color/width/outline/fill/hardness/opacity restyling; `Enter` commits, `Esc` cancels) with solid, dashed, and textured media outlines/fills.
 
-## Build and run from source
+### Precision Editing & Floating Canvas Overlays
+- **8 Canvas Resize Handles** (all 4 corners + 4 edges with live offset expansion across all layers) and **8 Interactive Selection Resize Handles** (`Shift` locks aspect ratio), rectangular & free-form lasso, transparent selection by Color 2, right-click canvas context menu, **Resize & Skew (`Ctrl+W`)**, and **Image Properties (`Ctrl+E`)**.
+- **Floating Contextual Text Pill**: clean overlay above the canvas (`Font`, `Size`, `B`/`I`/`U`/`S`, Left/Center/Right alignment, Background fill) with drag-to-move and corner resize directly on the canvas.
+- **Floating Thumbnail Preview (`View → Thumbnail`)**: real-time overview card for pixel-level editing at high zoom.
 
-Requirements on Linux: Rust toolchain (`cargo`) and GTK 4 development libraries (`libgtk-4-dev` / `gtk4-devel` / `gtk4`).
+### 100% Local AI Studio (`AI Hub`)
+- **Background Removal**: edge detection, magic selection, local **BiRefNet General Lite** ONNX (~220 MB), Keep/Remove refinement brushes, pure-Rust GrabCut, feathering, expand/contract, and exact 2D distance-transform halo decontamination.
+- **Object Select (AI)**: click-to-select objects (left-click include, right-click exclude) powered by local **MobileSAM** ONNX (~41 MB, Apache-2.0) with instant pure-Rust GrabCut fallback; convert directly into a floating selection or erase in one click.
+- **Smart Erase (AI)**: paint over unwanted objects or blemishes and erase them locally with **LaMa ONNX** inpainting (~208 MB, Apache-2.0, smart ROI cropping + feathered blending) or instant harmonic diffusion fallback.
+- **AI Hub (`Local models` + `External providers & MCP`)**: manage local ONNX cache usage/downloads/removals in one place, plus optional local/external provider configuration (Ollama, Claude, ChatGPT, Grok, MCP servers) stored locally in `config.toml`.
+
+---
+
+## Installation
+
+### Prebuilt Linux x86_64 Binary (Recommended)
+
+Download `LinuxPaint-1.0.0-linux-x86_64.tar.gz` from the [GitHub Releases](https://github.com/DjaboDev/Linux-Paint/releases/latest) page and run:
+
+```bash
+tar -xzf LinuxPaint-1.0.0-linux-x86_64.tar.gz -C /tmp
+/tmp/LinuxPaint/install.sh
+```
+
+This installs Linux Paint into `~/.local` (no `sudo` required) and adds it to your desktop application launcher (`linux-paint`).
+
+### Build from Source
+
+Requirements on Linux: Rust toolchain (`cargo`) and GTK 4 development libraries (`libgtk-4-dev` on Debian/Ubuntu, `gtk4-devel` on Fedora, `gtk4` on Arch).
 
 ```bash
 cargo clippy --workspace --all-targets -- -D warnings
@@ -31,34 +75,35 @@ cargo test --workspace
 cargo run --release
 ```
 
-To run the headless verification check:
+Headless verification self-test:
 
 ```bash
 cargo run --release -- --self-test
 ```
 
-To package a standalone `.tar.gz` (and `.deb` / `.rpm` when `dpkg-deb` / `rpmbuild` are installed):
+Package standalone `.tar.gz` (plus `.deb` / `.rpm` when `dpkg-deb` / `rpmbuild` are installed):
 
 ```bash
 ./scripts/package-linux.sh
 ```
 
-To install locally into `~/.local` without `sudo`:
+---
 
-```bash
-tar -xzf release/LinuxPaint-*-linux-x86_64.tar.gz -C /tmp
-/tmp/LinuxPaint/install.sh
-```
-
-## Workspace structure
+## Workspace Structure
 
 | Crate | Responsibility |
 |---|---|
-| `crates/paint-core` | Pure-Rust multi-layer document model, RGBA buffer, 10 artistic brushes, 24 editable shapes (3-step Curve, multi-click Polygon), blend modes, OpenRaster `.ora` I/O, flood-fill, selection transforms, dirty-rect & layer-stack undo/redo, and PT/EN i18n |
+| `crates/paint-core` | Pure-Rust multi-layer document engine, RGBA buffer, 10 artistic brushes, 24 editable shapes (3-step Curve, multi-click Polygon), blend modes, OpenRaster `.ora` I/O, flood-fill, selection/canvas transforms, dirty-rect & layer-stack undo/redo, and runtime EN/PT-BR i18n |
 | `crates/paint-cutout` | Pure-Rust magic selection, border detection, morphology, halo decontamination, GrabCut, unified ONNX model manager (`models.rs`), BiRefNet background removal (`ai.rs`), MobileSAM Object Select (`object_select.rs`), and LaMa Smart Erase (`inpaint.rs`) |
-| `crates/paint-app` | Pure GTK4 desktop UI, adaptive semantic CSS, symbolic SVG icons, Pango/Cairo canvas & text overlay, collapsible Layers panel, modal dialogs, printing, and local AI dialogs |
+| `crates/paint-app` | Pure GTK4 desktop UI, MS Paint 2026 Fluent Dark/Light CSS & live UI scaling (`theme.rs`), multicolor & symbolic SVG + real-brush previews (`icons.rs`), Fluent Ribbon & floating text pill (`ribbon.rs`), left vertical sliders & Thumbnail overview (`canvas_overlays.rs`), slim floating Layers card (`layers_panel.rs`), Pango/Cairo canvas workspace (`canvas_widget.rs`), modal dialogs (`dialogs.rs`), AI Hub & cutout dialogs (`ai_dialogs.rs`, `cutout_dialog.rs`) |
 
-## Credits and license
+---
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the complete history of the transformation from Python/PyQt6 to Rust + GTK4 v1.0.0.
+
+## Credits & License
 
 - Development: [DjaboDev/Linux-Paint](https://github.com/DjaboDev/Linux-Paint)
 - Original inspiration: [blankresearch/ClassicPaint](https://github.com/blankresearch/ClassicPaint)
