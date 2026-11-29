@@ -207,26 +207,210 @@ pub fn fast_local_object_mask(
         }
     }
 
-    grabcut_alpha(rgba, None, Some(&keep), Some(&erase))
+    let mut mask = grabcut_alpha(rgba, None, Some(&keep), Some(&erase))?;
+    refine_object_mask_edges(rgba, &mut mask);
+    Ok(mask)
+}
+
+/// Edge-aware boundary snapping for object selection masks.
+///
+/// MobileSAM operates on a 256×256 internal mask grid before upsampling, which can leave 1–2 px
+/// anti-aliased rim pixels or sharp corners just outside the `logit > 0` threshold (creating a
+/// faint ghost outline when the object is lifted and moved). This pass inspects up to 3 pixels
+/// outside the coarse mask and absorbs only pixels that clearly belong to the object or its
+/// anti-aliased edge transition relative to the local outer background, stopping immediately at
+/// pure background pixels.
+pub fn refine_object_mask_edges(rgba: &ImageBuffer, mask: &mut [u8]) {
+    let w = rgba.width() as usize;
+    let h = rgba.height() as usize;
+    if w < 5 || h < 5 || mask.len() != w * h {
+        return;
+    }
+    let data = rgba.data();
+    const N8: [(isize, isize); 8] = [
+        (-1, 0),
+        (1, 0),
+        (0, -1),
+        (0, 1),
+        (-1, -1),
+        (1, -1),
+        (-1, 1),
+        (1, 1),
+    ];
+
+    let rgba_dist = |a: [f32; 4], b: [f32; 4]| -> f32 {
+        let dr = a[0] - b[0];
+        let dg = a[1] - b[1];
+        let db = a[2] - b[2];
+        let da = (a[3] - b[3]).abs();
+        ((dr * dr + dg * dg + db * db) / 3.0).sqrt().max(da)
+    };
+
+    // Perform up to 3 thin 1-px edge-aware expansion sweeps (catches 1-2px AA rims + sharp corners)
+    for _pass in 0..3 {
+        let prev = mask.to_vec();
+        let mut additions: Vec<usize> = Vec::new();
+
+        for y in 0..h {
+            let row = y * w;
+            for x in 0..w {
+                let idx = row + x;
+                if prev[idx] > 127 {
+                    continue;
+                }
+                let mut touches_fg = false;
+                for (dx, dy) in N8 {
+                    let nx = x as isize + dx;
+                    let ny = y as isize + dy;
+                    if nx >= 0
+                        && ny >= 0
+                        && nx < w as isize
+                        && ny < h as isize
+                        && prev[ny as usize * w + nx as usize] > 127
+                    {
+                        touches_fg = true;
+                        break;
+                    }
+                }
+                if !touches_fg {
+                    continue;
+                }
+
+                // Sample local foreground (inside mask, radius 1..=3) and local outer background
+                // (outside mask and NOT adjacent to mask, radius 3..=6) around (x, y)
+                let mut fg_sum = [0.0f32; 4];
+                let mut fg_cnt = 0.0f32;
+                let mut bg_sum = [0.0f32; 4];
+                let mut bg_cnt = 0.0f32;
+
+                let y0 = y.saturating_sub(6);
+                let y1 = (y + 6).min(h - 1);
+                let x0 = x.saturating_sub(6);
+                let x1 = (x + 6).min(w - 1);
+                for sy in y0..=y1 {
+                    let dy = sy as isize - y as isize;
+                    let srow = sy * w;
+                    for sx in x0..=x1 {
+                        let dx = sx as isize - x as isize;
+                        let d2 = dx * dx + dy * dy;
+                        if d2 == 0 || d2 > 36 {
+                            continue;
+                        }
+                        let sidx = srow + sx;
+                        let off = sidx * 4;
+                        if prev[sidx] > 127 {
+                            if d2 <= 16 {
+                                fg_sum[0] += data[off] as f32;
+                                fg_sum[1] += data[off + 1] as f32;
+                                fg_sum[2] += data[off + 2] as f32;
+                                fg_sum[3] += data[off + 3] as f32;
+                                fg_cnt += 1.0;
+                            }
+                        } else if d2 >= 9 {
+                            bg_sum[0] += data[off] as f32;
+                            bg_sum[1] += data[off + 1] as f32;
+                            bg_sum[2] += data[off + 2] as f32;
+                            bg_sum[3] += data[off + 3] as f32;
+                            bg_cnt += 1.0;
+                        }
+                    }
+                }
+
+                if fg_cnt < 1.0 || bg_cnt < 1.0 {
+                    continue;
+                }
+                let fg = [
+                    fg_sum[0] / fg_cnt,
+                    fg_sum[1] / fg_cnt,
+                    fg_sum[2] / fg_cnt,
+                    fg_sum[3] / fg_cnt,
+                ];
+                let bg = [
+                    bg_sum[0] / bg_cnt,
+                    bg_sum[1] / bg_cnt,
+                    bg_sum[2] / bg_cnt,
+                    bg_sum[3] / bg_cnt,
+                ];
+
+                let contrast = rgba_dist(fg, bg);
+                if contrast < 18.0 {
+                    continue;
+                }
+
+                let off = idx * 4;
+                let p = [
+                    data[off] as f32,
+                    data[off + 1] as f32,
+                    data[off + 2] as f32,
+                    data[off + 3] as f32,
+                ];
+                let d_bg = rgba_dist(p, bg);
+                let d_fg = rgba_dist(p, fg);
+
+                // Stop immediately at pixels that match the local outer background
+                if d_bg <= 8.0 {
+                    continue;
+                }
+
+                // Project p onto the linear anti-aliasing segment bg -> fg
+                let mut v = [0.0f32; 4];
+                let mut d = [0.0f32; 4];
+                let mut len2 = 0.0f32;
+                let mut dot = 0.0f32;
+                for ch in 0..4 {
+                    v[ch] = fg[ch] - bg[ch];
+                    d[ch] = p[ch] - bg[ch];
+                    len2 += v[ch] * v[ch];
+                    dot += d[ch] * v[ch];
+                }
+                let t_fg = if len2 > 1.0 {
+                    (dot / len2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let mut res2 = 0.0f32;
+                for ch in 0..4 {
+                    let diff = d[ch] - t_fg * v[ch];
+                    res2 += diff * diff;
+                }
+                let residual = (res2 / 4.0).sqrt();
+
+                // Absorb pixel if it is closer to foreground OR clearly an anti-aliased edge
+                // transition pixel (at least 6% toward fg along the bg->fg blend line)
+                let is_aa_edge = t_fg >= 0.06 && residual <= 28.0 && d_bg > 10.0;
+                let is_fg_like = d_fg < d_bg * 0.9;
+                if is_aa_edge || is_fg_like {
+                    additions.push(idx);
+                }
+            }
+        }
+
+        if additions.is_empty() {
+            break;
+        }
+        for idx in additions {
+            mask[idx] = 255;
+        }
+    }
 }
 
 #[cfg(feature = "ai")]
 mod onnx {
-    use ort::environment::Environment;
     use ort::session::Session;
     use ort::value::Tensor;
 
     use super::*;
-    use crate::models::{model_path, ModelId};
+    use crate::models::{model_path, shared_ort_env, ModelId};
 
-    static ENCODER_SESSION: Mutex<Option<(Environment, Session)>> = Mutex::new(None);
-    static DECODER_SESSION: Mutex<Option<(Environment, Session)>> = Mutex::new(None);
+    static ENCODER_SESSION: Mutex<Option<Session>> = Mutex::new(None);
+    static DECODER_SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
     /// Cached image embedding from MobileSAM encoder so repeated clicks decode in <30 ms.
     #[derive(Debug, Clone)]
     pub struct SamEmbedding {
         pub data: Vec<f32>,
         pub shape: Vec<usize>,
+        pub source: ImageBuffer,
         pub orig_w: u32,
         pub orig_h: u32,
         pub scaled_w: u32,
@@ -235,9 +419,9 @@ mod onnx {
     }
 
     fn ensure_session(
-        slot: &Mutex<Option<(Environment, Session)>>,
+        slot: &Mutex<Option<Session>>,
         id: ModelId,
-    ) -> Result<std::sync::MutexGuard<'_, Option<(Environment, Session)>>, CutoutError> {
+    ) -> Result<std::sync::MutexGuard<'_, Option<Session>>, CutoutError> {
         let path = model_path(id);
         if !path.is_file() {
             return Err(CutoutError::ModelNotDownloaded);
@@ -246,22 +430,18 @@ mod onnx {
             .lock()
             .map_err(|_| CutoutError::Runtime("MobileSAM session lock poisoned".into()))?;
         if guard.is_none() {
-            let env = ort::init()
-                .with_name("LinuxPaint-MobileSAM")
-                .with_telemetry(false)
-                .build()
-                .map_err(|e| CutoutError::Runtime(e.to_string()))?;
+            let env = shared_ort_env()?;
             let threads = std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(2)
                 .clamp(1, 4);
-            let session = Session::builder(&env)
+            let session = Session::builder(env)
                 .map_err(|e| CutoutError::Runtime(e.to_string()))?
                 .with_intra_threads(threads)
                 .map_err(|e| CutoutError::Runtime(e.to_string()))?
                 .commit_from_file(&path)
                 .map_err(|e| CutoutError::Runtime(e.to_string()))?;
-            *guard = Some((env, session));
+            *guard = Some(session);
         }
         Ok(guard)
     }
@@ -269,15 +449,53 @@ mod onnx {
     /// Runs the MobileSAM image encoder once for `rgba` and returns a reusable `SamEmbedding`.
     pub fn encode_image_mobilesam(rgba: &ImageBuffer) -> Result<SamEmbedding, CutoutError> {
         let prep = preprocess_for_mobilesam(rgba)?;
-        let input_tensor = Tensor::from_array(([1usize, 3, 1024, 1024], prep.tensor))
-            .map_err(|e| CutoutError::Runtime(e.to_string()))?;
 
         let mut guard = ensure_session(&ENCODER_SESSION, ModelId::MobileSamEncoder)?;
-        let (_, session) = guard.as_mut().unwrap();
-        let in_name = session.inputs()[0].name().to_string();
-        let outputs = session
-            .run(ort::inputs![in_name.as_str() => input_tensor])
-            .map_err(|e| CutoutError::Runtime(e.to_string()))?;
+        let session = guard.as_mut().unwrap();
+        let in_info = &session.inputs()[0];
+        let in_name = in_info.name().to_string();
+        let in_rank = in_info
+            .dtype()
+            .tensor_shape()
+            .map(|s| s.len())
+            .unwrap_or(4);
+
+        let outputs = if in_rank == 3 {
+            // Acly/MobileSAM encoder expects rank-3 HWC float32 [H, W, 3] in [0..255]
+            let sw = prep.scaled_w as usize;
+            let sh = prep.scaled_h as usize;
+            let orig_w = rgba.width();
+            let orig_h = rgba.height();
+            let mut rgb = Vec::with_capacity((orig_w as usize) * (orig_h as usize) * 3);
+            for px in rgba.data().chunks_exact(4) {
+                let a = px[3] as f32 / 255.0;
+                let inv = 1.0 - a;
+                rgb.push((px[0] as f32 * a + 128.0 * inv).round().clamp(0.0, 255.0) as u8);
+                rgb.push((px[1] as f32 * a + 128.0 * inv).round().clamp(0.0, 255.0) as u8);
+                rgb.push((px[2] as f32 * a + 128.0 * inv).round().clamp(0.0, 255.0) as u8);
+            }
+            let src_img = FirImage::from_vec_u8(orig_w, orig_h, rgb, PixelType::U8x3)
+                .map_err(|e| CutoutError::Runtime(e.to_string()))?;
+            let mut resized = FirImage::new(prep.scaled_w, prep.scaled_h, PixelType::U8x3);
+            let mut resizer = Resizer::new();
+            let opts =
+                ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+            resizer
+                .resize(&src_img, &mut resized, &opts)
+                .map_err(|e| CutoutError::Runtime(e.to_string()))?;
+            let hwc_f32: Vec<f32> = resized.into_vec().into_iter().map(|b| b as f32).collect();
+            let input_tensor = Tensor::from_array(([sh, sw, 3usize], hwc_f32))
+                .map_err(|e| CutoutError::Runtime(e.to_string()))?;
+            session
+                .run(ort::inputs![in_name.as_str() => input_tensor])
+                .map_err(|e| CutoutError::Runtime(e.to_string()))?
+        } else {
+            let input_tensor = Tensor::from_array(([1usize, 3, 1024, 1024], prep.tensor))
+                .map_err(|e| CutoutError::Runtime(e.to_string()))?;
+            session
+                .run(ort::inputs![in_name.as_str() => input_tensor])
+                .map_err(|e| CutoutError::Runtime(e.to_string()))?
+        };
         let (shape, slice) = outputs[0]
             .try_extract_tensor::<f32>()
             .map_err(|e| CutoutError::Runtime(e.to_string()))?;
@@ -286,6 +504,7 @@ mod onnx {
         Ok(SamEmbedding {
             data: slice.to_vec(),
             shape: shape_vec,
+            source: rgba.clone(),
             orig_w: prep.orig_w,
             orig_h: prep.orig_h,
             scaled_w: prep.scaled_w,
@@ -331,7 +550,7 @@ mod onnx {
                 .map_err(|e| CutoutError::Runtime(e.to_string()))?;
 
         let mut guard = ensure_session(&DECODER_SESSION, ModelId::MobileSamDecoder)?;
-        let (_, session) = guard.as_mut().unwrap();
+        let session = guard.as_mut().unwrap();
 
         // Dynamically bind only the inputs this decoder export actually expects
         let input_names: Vec<String> = session.inputs().iter().map(|i| i.name().to_string()).collect();
@@ -375,15 +594,25 @@ mod onnx {
         let mh = dims[2] as u32;
         let mw = dims[3] as u32;
         let plane = (mh as usize) * (mw as usize);
-        postprocess_sam_logits(
-            &data[..plane],
-            mw,
-            mh,
-            emb.scaled_w,
-            emb.scaled_h,
-            emb.orig_w,
-            emb.orig_h,
-        )
+        let mut mask = if mw == emb.orig_w && mh == emb.orig_h {
+            // Decoder already unpadded and resized masks to original image coordinates
+            data[..plane]
+                .iter()
+                .map(|&v| if v > 0.0 { 255u8 } else { 0u8 })
+                .collect()
+        } else {
+            postprocess_sam_logits(
+                &data[..plane],
+                mw,
+                mh,
+                emb.scaled_w,
+                emb.scaled_h,
+                emb.orig_w,
+                emb.orig_h,
+            )?
+        };
+        refine_object_mask_edges(&emb.source, &mut mask);
+        Ok(mask)
     }
 }
 

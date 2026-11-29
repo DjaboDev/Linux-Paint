@@ -302,3 +302,22 @@ where
     progress(100);
     Ok(())
 }
+
+/// Returns the single process-wide ONNX Runtime `Environment` shared by all local AI models
+/// (BiRefNet, MobileSAM encoder/decoder, and LaMa inpainting). ONNX Runtime permits only one
+/// `Environment` per process.
+#[cfg(feature = "ai")]
+pub fn shared_ort_env() -> Result<&'static ort::environment::Environment, CutoutError> {
+    use std::sync::OnceLock;
+    static ORT_ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
+    match ORT_ENV.get_or_init(|| {
+        ort::init()
+            .with_name("LinuxPaint")
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(env) => Ok(env),
+        Err(msg) => Err(CutoutError::Runtime(msg.clone())),
+    }
+}

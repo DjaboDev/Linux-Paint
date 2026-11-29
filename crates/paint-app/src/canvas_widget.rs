@@ -5,8 +5,8 @@ use cairo::{Context, Format, ImageSurface, SurfacePattern};
 use gtk::gdk;
 use gtk::prelude::*;
 use paint_core::{
-    ActiveShape, BrushStyle, Document, EraserShape, ImageBuffer, Rect, Rgba, SelectionMode,
-    ShapeKind, Tool, MAX_PIXELS,
+    ActiveShape, BrushStyle, Document, EraserShape, ImageBuffer, MagneticEdgeMap, Rect, Rgba,
+    SelectionMode, ShapeKind, Tool, MAX_PIXELS,
 };
 
 use crate::icons::tool_cursor_texture;
@@ -87,6 +87,35 @@ enum DragMode {
     TextRect,
 }
 
+#[derive(Debug, Clone)]
+pub struct MagneticLassoState {
+    pub edge_map: MagneticEdgeMap,
+    pub anchors: Vec<(f32, f32)>,
+    pub segments: Vec<Vec<(f32, f32)>>,
+    pub live_segment: Vec<(f32, f32)>,
+    pub cursor: (f32, f32),
+    pub near_start: bool,
+}
+
+impl MagneticLassoState {
+    fn total_confirmed_points(&self) -> Vec<(f32, f32)> {
+        let mut pts = Vec::new();
+        for seg in &self.segments {
+            for &p in seg {
+                if pts.last() != Some(&p) {
+                    pts.push(p);
+                }
+            }
+        }
+        if pts.is_empty()
+            && let Some(&first) = self.anchors.first()
+        {
+            pts.push(first);
+        }
+        pts
+    }
+}
+
 pub struct CanvasState {
     pub doc: Document,
     pub zoom: f64,
@@ -95,6 +124,7 @@ pub struct CanvasState {
     pub pointer_doc: Option<(i32, i32)>,
     pub text_style: TextStyle,
     pub active_text: Option<ActiveText>,
+    pub magnetic_lasso: Option<MagneticLassoState>,
     drag: DragMode,
     start_doc: (i32, i32),
     last_doc: (i32, i32),
@@ -117,6 +147,7 @@ impl CanvasState {
             pointer_doc: None,
             text_style: TextStyle::default(),
             active_text: None,
+            magnetic_lasso: None,
             drag: DragMode::None,
             start_doc: (0, 0),
             last_doc: (0, 0),
@@ -803,6 +834,89 @@ impl CanvasWorkspace {
         self.emit_change();
     }
 
+    pub fn has_magnetic_lasso(&self) -> bool {
+        self.state.borrow().magnetic_lasso.is_some()
+    }
+
+    pub fn magnetic_lasso_cancel(&self) -> bool {
+        let had = self.state.borrow_mut().magnetic_lasso.take().is_some();
+        if had {
+            self.queue_overlay_redraw();
+        }
+        had
+    }
+
+    pub fn magnetic_lasso_undo_anchor(&self) -> bool {
+        let changed = {
+            let mut st = self.state.borrow_mut();
+            if let Some(ml) = &mut st.magnetic_lasso {
+                if ml.anchors.len() <= 1 {
+                    st.magnetic_lasso = None;
+                } else {
+                    ml.anchors.pop();
+                    ml.segments.pop();
+                    let last = *ml.anchors.last().unwrap();
+                    ml.live_segment = ml.edge_map.trace_segment(last, ml.cursor);
+                    ml.near_start = false;
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.queue_overlay_redraw();
+        }
+        changed
+    }
+
+    pub fn magnetic_lasso_close(&self) -> bool {
+        let closed = {
+            let mut st = self.state.borrow_mut();
+            let Some(ml) = st.magnetic_lasso.take() else {
+                return false;
+            };
+            let mut pts = ml.total_confirmed_points();
+            if let (Some(&first), Some(&last)) = (ml.anchors.first(), ml.anchors.last()) {
+                // If user only placed 1 anchor and pressed Enter/double-clicked while dragging, include live segment
+                if ml.segments.is_empty() && ml.live_segment.len() >= 2 {
+                    for &p in &ml.live_segment {
+                        if pts.last() != Some(&p) {
+                            pts.push(p);
+                        }
+                    }
+                    if let Some(&tip) = ml.live_segment.last() {
+                        let closing = ml.edge_map.trace_segment(tip, first);
+                        for &p in &closing {
+                            if pts.last() != Some(&p) {
+                                pts.push(p);
+                            }
+                        }
+                    }
+                } else if first != last {
+                    let closing = ml.edge_map.trace_segment(last, first);
+                    for &p in &closing {
+                        if pts.last() != Some(&p) {
+                            pts.push(p);
+                        }
+                    }
+                }
+            }
+            if pts.len() >= 3 {
+                st.doc.select_lasso(&pts);
+                st.invalidate_surface();
+                true
+            } else {
+                false
+            }
+        };
+        self.queue_overlay_redraw();
+        if closed {
+            self.emit_change();
+        }
+        true
+    }
+
     fn setup_drawing(&self) {
         let state = self.state.clone();
         self.drawing_area.set_draw_func(move |area, cr, aw, ah| {
@@ -981,6 +1095,69 @@ impl CanvasWorkspace {
                 let _ = cr.stroke();
             }
 
+            // Active Magnetic Lasso (Intelligent Scissors) live contour, anchors & close ring
+            if let Some(ml) = &st.magnetic_lasso {
+                let confirmed = ml.total_confirmed_points();
+                if confirmed.len() >= 2 {
+                    cr.new_path();
+                    cr.move_to(confirmed[0].0 as f64 * zoom, confirmed[0].1 as f64 * zoom);
+                    for &(px, py) in &confirmed[1..] {
+                        cr.line_to(px as f64 * zoom, py as f64 * zoom);
+                    }
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                    cr.set_line_width(2.6);
+                    let _ = cr.stroke_preserve();
+                    cr.set_source_rgb(1.0, 1.0, 1.0);
+                    cr.set_line_width(1.4);
+                    cr.set_dash(&[4.0, 3.0], 0.0);
+                    let _ = cr.stroke();
+                    cr.set_dash(&[], 0.0);
+                }
+
+                if ml.live_segment.len() >= 2 {
+                    cr.new_path();
+                    cr.move_to(
+                        ml.live_segment[0].0 as f64 * zoom,
+                        ml.live_segment[0].1 as f64 * zoom,
+                    );
+                    for &(px, py) in &ml.live_segment[1..] {
+                        cr.line_to(px as f64 * zoom, py as f64 * zoom);
+                    }
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.78);
+                    cr.set_line_width(2.6);
+                    let _ = cr.stroke_preserve();
+                    cr.set_source_rgb(0.38, 0.80, 1.0);
+                    cr.set_line_width(1.5);
+                    let _ = cr.stroke();
+                }
+
+                // Anchor fastening squares
+                for (idx, &(ax, ay)) in ml.anchors.iter().enumerate() {
+                    let sx = ax as f64 * zoom;
+                    let sy = ay as f64 * zoom;
+                    if idx == 0 && ml.near_start {
+                        // Photoshop-style close-loop ring on starting anchor
+                        cr.set_source_rgba(0.38, 0.80, 1.0, 0.28);
+                        cr.arc(sx, sy, 8.5, 0.0, std::f64::consts::TAU);
+                        let _ = cr.fill();
+                        cr.set_source_rgb(1.0, 1.0, 1.0);
+                        cr.arc(sx, sy, 6.0, 0.0, std::f64::consts::TAU);
+                        let _ = cr.fill_preserve();
+                        cr.set_source_rgb(0.0, 0.55, 0.95);
+                        cr.set_line_width(1.8);
+                        let _ = cr.stroke();
+                    } else {
+                        let s = if idx == 0 { 6.0 } else { 4.6 };
+                        cr.set_source_rgb(1.0, 1.0, 1.0);
+                        cr.rectangle(sx - s * 0.5, sy - s * 0.5, s, s);
+                        let _ = cr.fill_preserve();
+                        cr.set_source_rgb(0.0, 0.48, 0.90);
+                        cr.set_line_width(1.2);
+                        let _ = cr.stroke();
+                    }
+                }
+            }
+
             // All 8 canvas resize handles (centered cleanly on all 4 corners and 4 edge midpoints)
             let sw = iw * zoom;
             let sh = ih * zoom;
@@ -1121,6 +1298,11 @@ impl CanvasWorkspace {
 
             // 0. Right-click context menu on Select tool or inside an active selection (matches Windows 11 Paint)
             if right {
+                if st.magnetic_lasso.is_some() {
+                    drop(st);
+                    ws_press.magnetic_lasso_undo_anchor();
+                    return;
+                }
                 let pt = widget_to_doc(&st, origin, x, y);
                 let in_sel = st
                     .doc
@@ -1206,6 +1388,34 @@ impl CanvasWorkspace {
 
             match st.doc.tool {
                 Tool::Select => {
+                    if st.doc.selection_mode == SelectionMode::MagneticLasso {
+                        // If a Magnetic Lasso path is already open, click appends anchor or closes loop
+                        if st.magnetic_lasso.is_some() {
+                            let near_start = st
+                                .magnetic_lasso
+                                .as_ref()
+                                .is_some_and(|ml| ml.near_start);
+                            if near_start {
+                                drop(st);
+                                ws_press.magnetic_lasso_close();
+                                return;
+                            }
+                            if let Some(ml) = &mut st.magnetic_lasso {
+                                let raw = (pt.0 as f32, pt.1 as f32);
+                                let snapped = ml.edge_map.snap_anchor(raw, 6);
+                                let prev = *ml.anchors.last().unwrap();
+                                let seg = ml.edge_map.trace_segment(prev, snapped);
+                                ml.segments.push(seg);
+                                ml.anchors.push(snapped);
+                                ml.live_segment.clear();
+                                ml.cursor = snapped;
+                                ml.near_start = false;
+                            }
+                            drop(st);
+                            ws_press.queue_overlay_redraw();
+                            return;
+                        }
+                    }
                     let inside_sel = st
                         .doc
                         .selection
@@ -1226,7 +1436,22 @@ impl CanvasWorkspace {
                         st.invalidate_surface();
                     } else {
                         st.doc.commit_selection();
-                        if st.doc.selection_mode == SelectionMode::FreeForm {
+                        if st.doc.selection_mode == SelectionMode::MagneticLasso {
+                            let comp = st.doc.composite();
+                            let edge_map = MagneticEdgeMap::from_image(&comp);
+                            let start = edge_map.snap_anchor((pt.0 as f32, pt.1 as f32), 7);
+                            st.magnetic_lasso = Some(MagneticLassoState {
+                                edge_map,
+                                anchors: vec![start],
+                                segments: Vec::new(),
+                                live_segment: Vec::new(),
+                                cursor: start,
+                                near_start: false,
+                            });
+                            drop(st);
+                            ws_press.queue_overlay_redraw();
+                            return;
+                        } else if st.doc.selection_mode == SelectionMode::FreeForm {
                             st.lasso_pts.clear();
                             st.lasso_pts.push((pt.0 as f32, pt.1 as f32));
                             st.drag = DragMode::SelectLasso;
@@ -1634,12 +1859,16 @@ impl CanvasWorkspace {
 
         self.drawing_area.add_controller(drag_ctrl);
 
-        // Double-click closes an open multi-click Polygon cleanly (matching MS Paint)
+        // Double-click closes an open multi-click Polygon or Magnetic Lasso cleanly
         let dbl_click = gtk::GestureClick::new();
         dbl_click.set_button(1);
         let ws_dbl = self.clone();
         dbl_click.connect_pressed(move |_, n_press, _, _| {
             if n_press == 2 {
+                if ws_dbl.has_magnetic_lasso() {
+                    ws_dbl.magnetic_lasso_close();
+                    return;
+                }
                 let closed = {
                     let mut st = ws_dbl.state.borrow_mut();
                     if st
@@ -1663,7 +1892,7 @@ impl CanvasWorkspace {
         });
         self.drawing_area.add_controller(dbl_click);
 
-        // Hover pointer motion (cursor shape, ruler crosshairs, statusbar coords)
+        // Hover pointer motion (cursor shape, ruler crosshairs, statusbar coords, live Magnetic Lasso)
         let motion = gtk::EventControllerMotion::new();
         let ws_move = self.clone();
         motion.connect_motion(move |ctrl, x, y| {
@@ -1682,7 +1911,47 @@ impl CanvasWorkspace {
             let mut st = ws_move.state.borrow_mut();
             let pt = widget_to_doc(&st, origin, x, y);
             st.pointer_doc = Some(pt);
+
+            let mut need_overlay = false;
+            let zoom = st.zoom;
+            if let Some(ml) = &mut st.magnetic_lasso {
+                let raw = (pt.0 as f32, pt.1 as f32);
+                ml.cursor = raw;
+                let first = ml.anchors[0];
+                let last = *ml.anchors.last().unwrap();
+                let close_radius = (11.0 / zoom as f32).clamp(5.0, 22.0);
+                let dist_to_start = (raw.0 - first.0).hypot(raw.1 - first.1);
+                let can_close = ml.anchors.len() >= 3
+                    || (ml.anchors.len() == 2 && (last.0 - first.0).hypot(last.1 - first.1) >= 14.0);
+                if can_close && dist_to_start <= close_radius {
+                    ml.near_start = true;
+                    ml.live_segment = ml.edge_map.trace_segment(last, first);
+                } else {
+                    ml.near_start = false;
+                    let target = ml.edge_map.snap_anchor(raw, 5);
+                    let live = ml.edge_map.trace_segment(last, target);
+                    // Photoshop-style auto-fastening: drop an intermediate anchor smoothly on long sweeps
+                    let auto_span = (62.0 / zoom.clamp(0.5, 2.5) as f32).clamp(30.0, 96.0);
+                    let seg_len: f32 = live
+                        .windows(2)
+                        .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
+                        .sum();
+                    if seg_len >= auto_span && live.len() >= 6 {
+                        let split = (live.len() * 3) / 4;
+                        let anchor_pt = live[split];
+                        ml.segments.push(live[..=split].to_vec());
+                        ml.anchors.push(anchor_pt);
+                        ml.live_segment = ml.edge_map.trace_segment(anchor_pt, target);
+                    } else {
+                        ml.live_segment = live;
+                    }
+                }
+                need_overlay = true;
+            }
             drop(st);
+            if need_overlay {
+                ws_move.queue_overlay_redraw();
+            }
             ws_move.h_ruler.queue_draw();
             ws_move.v_ruler.queue_draw();
             if let Some(cb) = ws_move.on_pointer.borrow().as_ref() {

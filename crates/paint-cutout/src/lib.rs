@@ -376,6 +376,18 @@ mod tests {
             "expected center to blend back to blue background, got {:?}",
             center
         );
+
+        // Transparent canvas erase must leave alpha == 0, never opaque gray!
+        let mut trans = ImageBuffer::blank(80, 80, Rgba::TRANSPARENT);
+        let mut tmask = vec![0u8; 80 * 80];
+        for y in 30..50 {
+            for x in 30..50 {
+                trans.set_pixel(x, y, Rgba::BLACK);
+                tmask[y as usize * 80 + x as usize] = 255;
+            }
+        }
+        let terased = fast_diffusion_inpaint(&trans, &tmask).unwrap();
+        assert_eq!(terased.get_pixel(40, 40).a, 0);
     }
 
     #[test]
@@ -409,5 +421,168 @@ mod tests {
             "expected subject alpha > 180, got {}",
             alpha[35 * w + 60]
         );
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    #[ignore = "exercises real local LaMa ONNX model if cached"]
+    fn ai_lama_real_inference_erases_masked_object() {
+        if !group_ready(ModelGroup::SmartErase) {
+            return;
+        }
+        let bg = Rgba::rgb(40, 120, 210);
+        let mut img = ImageBuffer::blank(200, 200, bg);
+        let mut mask = vec![0u8; 200 * 200];
+        for y in 80..120 {
+            for x in 80..120 {
+                img.set_pixel(x, y, Rgba::rgb(240, 20, 20));
+                mask[y as usize * 200 + x as usize] = 255;
+            }
+        }
+        let erased = inpaint::lama_inpaint(&img, &mask).expect("LaMa inference succeeded");
+        let center = erased.get_pixel(100, 100);
+        eprintln!("LaMa erased center pixel: {:?} (expected near {:?})", center, bg);
+        assert!(
+            (center.r as i32 - bg.r as i32).abs() < 45
+                && (center.g as i32 - bg.g as i32).abs() < 45
+                && (center.b as i32 - bg.b as i32).abs() < 45,
+            "expected LaMa center to blend back to blue background, got {:?}",
+            center
+        );
+
+        // Also verify LaMa on a transparent canvas erases to TRUE transparency (alpha == 0), NOT gray!
+        let mut timg = ImageBuffer::blank(160, 160, Rgba::TRANSPARENT);
+        let mut tmask = vec![0u8; 160 * 160];
+        for y in 65..95 {
+            for x in 65..95 {
+                timg.set_pixel(x, y, Rgba::BLACK);
+            }
+        }
+        for y in 60..100 {
+            for x in 60..100 {
+                tmask[y as usize * 160 + x as usize] = 255;
+            }
+        }
+        let terased = inpaint::lama_inpaint(&timg, &tmask).expect("LaMa transparent erase");
+        assert_eq!(
+            terased.get_pixel(80, 80).a,
+            0,
+            "expected masked object on transparent canvas to erase to alpha=0, got {:?}",
+            terased.get_pixel(80, 80)
+        );
+    }
+
+    #[cfg(feature = "ai")]
+    #[test]
+    #[ignore = "exercises real local MobileSAM ONNX encoder+decoder if cached"]
+    fn ai_mobilesam_real_inference_selects_clicked_object() {
+        if !group_ready(ModelGroup::ObjectSelect) {
+            return;
+        }
+        let img = sample_scene();
+        let emb = object_select::encode_image_mobilesam(&img).expect("MobileSAM encoder succeeded");
+        let mask = object_select::decode_points_mobilesam(
+            &emb,
+            &[SamPoint {
+                x: 80.0,
+                y: 45.0,
+                positive: true,
+            }],
+        )
+        .expect("MobileSAM decoder succeeded");
+        assert_eq!(mask.len(), (img.width() * img.height()) as usize);
+        let w = img.width() as usize;
+        assert!(
+            mask[45 * w + 80] > 127,
+            "expected clicked purple object to be selected"
+        );
+        assert!(
+            mask[2 * w + 2] < 128,
+            "expected white corner background not to be selected"
+        );
+
+        // Reproduce user's exact filled Diamond + MobileSAM select + lift & move test:
+        // zero ghost rim pixels should be left behind on the white canvas!
+        let mut doc = paint_core::Document::new_blank(500, 300, Rgba::WHITE);
+        doc.primary = Rgba::BLACK;
+        doc.set_width(3);
+        doc.antialias = true;
+        doc.update_shape_preview(paint_core::ShapeKind::Diamond, (60, 60), (200, 200), false, false);
+        doc.commit_active_shape();
+        assert!(doc.bucket_fill_at(130, 130, false));
+
+        let d_emb = object_select::encode_image_mobilesam(doc.active_image())
+            .expect("MobileSAM diamond encode");
+        let d_mask = object_select::decode_points_mobilesam(
+            &d_emb,
+            &[SamPoint {
+                x: 130.0,
+                y: 130.0,
+                positive: true,
+            }],
+        )
+        .expect("MobileSAM diamond decode");
+        assert!(doc.select_from_mask(&d_mask));
+        doc.move_selection(220, 0);
+        doc.commit_selection();
+
+        // Check entire original diamond region [50..210, 50..210]: must be 100% clean white!
+        let mut ghost_pixels = 0usize;
+        for y in 50..210 {
+            for x in 50..210 {
+                let p = doc.active_image().get_pixel(x, y);
+                if p.r < 250 || p.g < 250 || p.b < 250 {
+                    ghost_pixels += 1;
+                }
+            }
+        }
+        assert_eq!(
+            ghost_pixels, 0,
+            "expected zero leftover ghost trail pixels after moving MobileSAM diamond, found {}",
+            ghost_pixels
+        );
+    }
+
+    #[test]
+    fn refine_object_mask_edges_absorbs_antialiased_rim_without_bleeding_background() {
+        let mut doc = paint_core::Document::new_blank(120, 120, Rgba::WHITE);
+        doc.primary = Rgba::BLACK;
+        doc.set_width(3);
+        doc.antialias = true;
+        doc.update_shape_preview(paint_core::ShapeKind::Diamond, (25, 25), (95, 95), false, false);
+        doc.commit_active_shape();
+        assert!(doc.bucket_fill_at(60, 60, false));
+
+        // Simulate a coarse 1px-eroded SAM mask that missed the outer anti-aliased rim
+        let img = doc.active_image();
+        let w = img.width() as usize;
+        let h = img.height() as usize;
+        let mut raw = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                if img.get_pixel(x as u32, y as u32).r < 128 {
+                    raw[y * w + x] = 255;
+                }
+            }
+        }
+        let mut coarse = erode_ellipse(&raw, w, h, 1);
+        object_select::refine_object_mask_edges(img, &mut coarse);
+
+        assert!(doc.select_from_mask(&coarse));
+        doc.move_selection(0, 0);
+        doc.lift_selection();
+        // After lifting, zero dark/gray rim pixels should remain in the vacated area!
+        let mut leftover = 0usize;
+        for y in 20..100 {
+            for x in 20..100 {
+                let p = doc.active_image().get_pixel(x, y);
+                if p.r < 250 || p.g < 250 || p.b < 250 {
+                    leftover += 1;
+                }
+            }
+        }
+        assert_eq!(leftover, 0, "expected zero leftover AA rim pixels, got {leftover}");
+        // Pure background far corner must stay unselected
+        assert_eq!(coarse[5 * w + 5], 0);
     }
 }

@@ -387,9 +387,11 @@ pub fn open_models_manager_dialog(
 }
 
 /// Opens the interactive Smart Erase dialog (paint over unwanted object -> LaMa ONNX local erase).
+/// If `initial_mask` is provided (for example from an active canvas selection), it pre-fills the mask.
 pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
     parent: &gtk::ApplicationWindow,
     source: ImageBuffer,
+    initial_mask: Option<Vec<u8>>,
     on_apply: F,
 ) {
     let dlg = gtk::Window::builder()
@@ -405,22 +407,31 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
 
     struct State {
         source: ImageBuffer,
+        working: ImageBuffer,
         result: Option<ImageBuffer>,
         mask: Vec<u8>,
         brush_radius: i32,
         show_original: bool,
         busy: bool,
         last_pt: Option<(i32, i32)>,
+        hover_widget: Option<(f64, f64)>,
+        paint_value: u8,
     }
 
+    let mask = initial_mask
+        .filter(|m| m.len() == w * h)
+        .unwrap_or_else(|| vec![0u8; w * h]);
     let state = Rc::new(RefCell::new(State {
         source: source.clone(),
+        working: source.clone(),
         result: None,
-        mask: vec![0u8; w * h],
-        brush_radius: 18,
+        mask,
+        brush_radius: 26,
         show_original: false,
         busy: false,
         last_pt: None,
+        hover_widget: None,
+        paint_value: 255,
     }));
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let on_apply = Rc::new(on_apply);
@@ -452,8 +463,8 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
 
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let brush_lbl = gtk::Label::new(Some(&tr("Brush (px)")));
-    let brush_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 4.0, 80.0, 1.0);
-    brush_scale.set_value(18.0);
+    let brush_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 4.0, 96.0, 1.0);
+    brush_scale.set_value(26.0);
     brush_scale.set_size_request(130, -1);
     let clear_btn = gtk::Button::with_label(&tr("Clear mask"));
     let orig_chk = gtk::CheckButton::with_label(&tr("Show original"));
@@ -487,13 +498,13 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
             let img = if st.show_original {
                 &st.source
             } else {
-                st.result.as_ref().unwrap_or(&st.source)
+                st.result.as_ref().unwrap_or(&st.working)
             };
             let (ox, oy, scale) = fit_rect(img.width(), img.height(), aw, ah);
             draw_image_buffer(cr, img, ox, oy, scale);
 
-            // Overlay painted red mask when viewing original or before erase
-            if st.result.is_none() || st.show_original {
+            // Overlay painted red mask when painting or viewing original
+            if st.mask.iter().any(|&v| v > 127) && (st.result.is_none() || st.show_original) {
                 draw_mask_overlay(
                     cr,
                     &st.mask,
@@ -505,35 +516,77 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
                     (235, 55, 65, 130),
                 );
             }
+
+            // Live circular brush size ring under pointer
+            if let Some((hx, hy)) = st.hover_widget {
+                let r = (st.brush_radius as f64 * scale).max(3.0);
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.75);
+                cr.set_line_width(2.2);
+                cr.arc(hx, hy, r, 0.0, std::f64::consts::TAU);
+                let _ = cr.stroke();
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.92);
+                cr.set_line_width(1.2);
+                cr.arc(hx, hy, r, 0.0, std::f64::consts::TAU);
+                let _ = cr.stroke();
+            }
         });
     }
 
-    // Paint drag gesture on mask
+    // Track pointer hover for live circular brush preview
+    {
+        let motion = gtk::EventControllerMotion::new();
+        let st_m = state.clone();
+        let a_m = area.clone();
+        motion.connect_motion(move |_, x, y| {
+            st_m.borrow_mut().hover_widget = Some((x, y));
+            a_m.queue_draw();
+        });
+        let st_l = state.clone();
+        let a_l = area.clone();
+        motion.connect_leave(move |_| {
+            st_l.borrow_mut().hover_widget = None;
+            a_l.queue_draw();
+        });
+        area.add_controller(motion);
+    }
+
+    // Paint drag gesture on mask (Left = paint red mask, Right = erase from mask)
     let drag = gtk::GestureDrag::new();
-    drag.set_button(1);
+    drag.set_button(0);
     let drag_start = Rc::new(RefCell::new((0.0f64, 0.0f64)));
     {
         let st_c = state.clone();
         let a_c = area.clone();
         let ds = drag_start.clone();
-        drag.connect_drag_begin(move |_, x, y| {
+        drag.connect_drag_begin(move |g, x, y| {
+            let btn = g.current_button();
+            if btn != 1 && btn != 3 {
+                return;
+            }
             *ds.borrow_mut() = (x, y);
             let mut st = st_c.borrow_mut();
             if st.busy {
                 return;
             }
+            // If user already ran an erase and starts painting again, chain onto the erased result!
+            if let Some(prev_res) = st.result.take() {
+                st.working = prev_res;
+                st.mask.fill(0);
+            }
+            st.paint_value = if btn == 3 { 0 } else { 255 };
             let (ox, oy, scale) =
-                fit_rect(st.source.width(), st.source.height(), a_c.width(), a_c.height());
+                fit_rect(st.working.width(), st.working.height(), a_c.width(), a_c.height());
             let pt = (
                 ((x - ox) / scale).floor() as i32,
                 ((y - oy) / scale).floor() as i32,
             );
             let width = (st.brush_radius.max(1) * 2) as u32;
-            let iw = st.source.width() as usize;
-            let ih = st.source.height() as usize;
-            paint_single_mask_line(&mut st.mask, iw, ih, pt, pt, width, 255);
-            st.result = None;
+            let iw = st.working.width() as usize;
+            let ih = st.working.height() as usize;
+            let val = st.paint_value;
+            paint_single_mask_line(&mut st.mask, iw, ih, pt, pt, width, val);
             st.last_pt = Some(pt);
+            st.hover_widget = Some((x, y));
             drop(st);
             a_c.queue_draw();
         });
@@ -545,7 +598,7 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
         drag.connect_drag_update(move |_, dx, dy| {
             let (sx, sy) = *ds.borrow();
             let mut st = st_c.borrow_mut();
-            if st.busy {
+            if st.busy || st.last_pt.is_none() {
                 return;
             }
             let (ox, oy, scale) =
@@ -558,10 +611,18 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
             let width = (st.brush_radius.max(1) * 2) as u32;
             let iw = st.source.width() as usize;
             let ih = st.source.height() as usize;
-            paint_single_mask_line(&mut st.mask, iw, ih, prev, pt, width, 255);
+            let val = st.paint_value;
+            paint_single_mask_line(&mut st.mask, iw, ih, prev, pt, width, val);
             st.last_pt = Some(pt);
+            st.hover_widget = Some((sx + dx, sy + dy));
             drop(st);
             a_c.queue_draw();
+        });
+    }
+    {
+        let st_c = state.clone();
+        drag.connect_drag_end(move |_, _, _| {
+            st_c.borrow_mut().last_pt = None;
         });
     }
     area.add_controller(drag);
@@ -577,13 +638,12 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
         "The original image changes only when you click Apply.",
     )));
     status_lbl.set_xalign(0.0);
+    status_lbl.set_wrap(true);
+    status_lbl.set_hexpand(true);
     status_lbl.add_css_class("dim-label");
 
     let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     footer.append(&status_lbl);
-    let fsp = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    fsp.set_hexpand(true);
-    footer.append(&fsp);
     let cancel_btn = gtk::Button::with_label(&tr("Cancel"));
     let apply_btn = gtk::Button::with_label(&tr("Apply"));
     apply_btn.add_css_class("suggested-action");
@@ -606,6 +666,7 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
         clear_btn.connect_clicked(move |_| {
             let mut st = st_c.borrow_mut();
             st.mask.fill(0);
+            st.working = st.source.clone();
             st.result = None;
             ab.set_sensitive(false);
             drop(st);
@@ -690,15 +751,24 @@ pub fn open_smart_erase_dialog<F: Fn(ImageBuffer) + 'static>(
         let status = status_lbl.clone();
         let a_c = area.clone();
         let ab = apply_btn.clone();
+        let orig_c = orig_chk.clone();
         erase_btn.connect_clicked(move |b| {
             let (src, mask) = {
                 let mut st = st_c.borrow_mut();
-                if st.busy || !st.mask.iter().any(|&v| v > 127) {
+                if st.busy {
+                    return;
+                }
+                if !st.mask.iter().any(|&v| v > 127) {
+                    status.set_text(&tr(
+                        "Paint over the object to remove and click Erase with AI.",
+                    ));
                     return;
                 }
                 st.busy = true;
-                (st.source.clone(), st.mask.clone())
+                st.show_original = false;
+                (st.working.clone(), st.mask.clone())
             };
+            orig_c.set_active(false);
             b.set_sensitive(false);
             ab.set_sensitive(false);
             prog.set_visible(true);
@@ -904,13 +974,12 @@ pub fn open_object_select_dialog<FS, FE>(
         "The original image changes only when you click Apply.",
     )));
     status_lbl.set_xalign(0.0);
+    status_lbl.set_wrap(true);
+    status_lbl.set_hexpand(true);
     status_lbl.add_css_class("dim-label");
 
     let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     footer.append(&status_lbl);
-    let fsp = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    fsp.set_hexpand(true);
-    footer.append(&fsp);
     let cancel_btn = gtk::Button::with_label(&tr("Cancel"));
     let erase_obj_btn = gtk::Button::with_label(&tr("Erase selected object"));
     erase_obj_btn.set_sensitive(false);
@@ -1238,6 +1307,31 @@ fn fit_rect(iw: u32, ih: u32, aw: i32, ah: i32) -> (f64, f64, f64) {
 fn draw_image_buffer(cr: &cairo::Context, img: &ImageBuffer, ox: f64, oy: f64, scale: f64) {
     let w = img.width() as i32;
     let h = img.height() as i32;
+    let dw = w as f64 * scale;
+    let dh = h as f64 * scale;
+
+    // Subtle transparency checkerboard behind images with alpha < 255
+    if img.has_transparency() {
+        cr.save().ok();
+        cr.rectangle(ox, oy, dw, dh);
+        cr.clip();
+        let tile = 8.0;
+        let cols = (dw / tile).ceil() as i32;
+        let rows = (dh / tile).ceil() as i32;
+        for row in 0..rows {
+            for col in 0..cols {
+                if (row + col) % 2 == 0 {
+                    cr.set_source_rgb(0.92, 0.92, 0.92);
+                } else {
+                    cr.set_source_rgb(0.78, 0.78, 0.78);
+                }
+                cr.rectangle(ox + col as f64 * tile, oy + row as f64 * tile, tile, tile);
+                let _ = cr.fill();
+            }
+        }
+        cr.restore().ok();
+    }
+
     let stride = Format::ARgb32.stride_for_width(w as u32).unwrap_or(w * 4);
     let mut argb = vec![0u8; (stride * h) as usize];
     for y in 0..h as usize {

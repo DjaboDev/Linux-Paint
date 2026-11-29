@@ -471,6 +471,15 @@ impl PaintAppWindow {
                     }
                 })
             },
+            on_fill_tolerance: {
+                let tc = this_cell.clone();
+                Rc::new(move |tol| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.workspace.state.borrow_mut().doc.set_fill_tolerance(tol);
+                        me.set_tool(Tool::Bucket, true);
+                    }
+                })
+            },
             on_outline: {
                 let tc = this_cell.clone();
                 Rc::new(move |style| {
@@ -536,7 +545,10 @@ impl PaintAppWindow {
                 let tc = this_cell.clone();
                 Rc::new(move |mode| {
                     if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.workspace.magnetic_lasso_cancel();
                         me.workspace.state.borrow_mut().doc.selection_mode = mode;
+                        let sf = me.config.borrow().ui_scale.factor();
+                        me.ribbon.sync_selection_mode(mode, sf);
                         me.set_tool(Tool::Select, true);
                     }
                 })
@@ -658,6 +670,14 @@ impl PaintAppWindow {
                         if refresh {
                             me.workspace.redraw();
                         }
+                    }
+                })
+            },
+            on_tolerance: {
+                let tc = this_cell.clone();
+                Rc::new(move |tol| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.workspace.state.borrow_mut().doc.set_fill_tolerance(tol);
                     }
                 })
             },
@@ -1922,6 +1942,7 @@ impl PaintAppWindow {
             stroke_w,
             stroke_op,
             stroke_hard,
+            fill_tol,
             has_sel,
             sel_text,
             file_sz,
@@ -1967,6 +1988,7 @@ impl PaintAppWindow {
                 d.stroke_width,
                 d.stroke_opacity,
                 d.hardness,
+                d.fill_tolerance,
                 d.has_selection(),
                 sel_txt,
                 fsz,
@@ -1993,7 +2015,7 @@ impl PaintAppWindow {
         self.ribbon.sync_tool(tool, brush, has_sel);
         self.ribbon.sync_colors(pri, sec);
         self.left_sliders
-            .sync_tool(tool, stroke_w, stroke_op, stroke_hard);
+            .sync_tool(tool, stroke_w, stroke_op, stroke_hard, fill_tol);
         let st = self.workspace.state.borrow();
         self.layers_panel.sync(&st.doc);
         self.thumbnail.sync(&st.doc);
@@ -2002,6 +2024,7 @@ impl PaintAppWindow {
     pub fn set_tool(&self, tool: Tool, commit: bool) {
         if commit {
             self.workspace.commit_text();
+            self.workspace.magnetic_lasso_cancel();
             let mut st = self.workspace.state.borrow_mut();
             st.doc.commit_active_shape();
             st.doc.commit_selection();
@@ -2217,7 +2240,10 @@ impl PaintAppWindow {
             }
             "clear" => {
                 self.workspace.commit_text();
-                let bg = self.workspace.state.borrow().doc.secondary;
+                let bg = {
+                    let st = self.workspace.state.borrow();
+                    st.doc.layer_bg_color(st.doc.active_layer)
+                };
                 self.workspace.state.borrow_mut().doc.clear(bg);
                 self.workspace.redraw();
                 self.sync_ui_state();
@@ -2248,7 +2274,12 @@ impl PaintAppWindow {
             "fit" => self.workspace.fit_to_viewport(),
             "remove_background" => {
                 self.workspace.commit_text();
-                let source = self.workspace.state.borrow().doc.active_image().clone();
+                let source = {
+                    let mut st = self.workspace.state.borrow_mut();
+                    st.doc.commit_active_shape();
+                    st.doc.commit_selection();
+                    st.doc.active_image().clone()
+                };
                 let me = self.clone();
                 open_cutout_dialog(&self.window, source, move |result| {
                     me.workspace
@@ -2262,9 +2293,40 @@ impl PaintAppWindow {
             }
             "smart_erase" => {
                 self.workspace.commit_text();
-                let source = self.workspace.state.borrow().doc.active_image().clone();
+                let (source, initial_mask) = {
+                    let mut st = self.workspace.state.borrow_mut();
+                    st.doc.commit_active_shape();
+                    let w = st.doc.width() as usize;
+                    let h = st.doc.height() as usize;
+                    let pre_mask = st.doc.selection.as_ref().map(|sel| {
+                        let mut m = vec![0u8; w * h];
+                        let sb = sel.bounds;
+                        for sy in 0..sb.h {
+                            let cy = sb.y + sy;
+                            if cy < 0 || cy as usize >= h {
+                                continue;
+                            }
+                            for sx in 0..sb.w {
+                                let cx = sb.x + sx;
+                                if cx < 0 || cx as usize >= w {
+                                    continue;
+                                }
+                                let inside = sel
+                                    .mask
+                                    .as_ref()
+                                    .is_none_or(|sm| sm[(sy * sb.w + sx) as usize] > 127);
+                                if inside {
+                                    m[cy as usize * w + cx as usize] = 255;
+                                }
+                            }
+                        }
+                        m
+                    });
+                    st.doc.commit_selection();
+                    (st.doc.active_image().clone(), pre_mask)
+                };
                 let me = self.clone();
-                open_smart_erase_dialog(&self.window, source, move |result| {
+                open_smart_erase_dialog(&self.window, source, initial_mask, move |result| {
                     me.workspace
                         .state
                         .borrow_mut()
@@ -2276,7 +2338,12 @@ impl PaintAppWindow {
             }
             "object_select" => {
                 self.workspace.commit_text();
-                let source = self.workspace.state.borrow().doc.active_image().clone();
+                let source = {
+                    let mut st = self.workspace.state.borrow_mut();
+                    st.doc.commit_active_shape();
+                    st.doc.commit_selection();
+                    st.doc.active_image().clone()
+                };
                 let me1 = self.clone();
                 let me2 = self.clone();
                 open_object_select_dialog(
@@ -2508,6 +2575,11 @@ impl PaintAppWindow {
                     return glib::Propagation::Stop;
                 }
                 gdk::Key::Return | gdk::Key::KP_Enter => {
+                    if me.workspace.has_magnetic_lasso() {
+                        me.workspace.magnetic_lasso_close();
+                        me.sync_ui_state();
+                        return glib::Propagation::Stop;
+                    }
                     if me.workspace.state.borrow().doc.has_active_shape() {
                         me.workspace.state.borrow_mut().doc.commit_active_shape();
                         me.workspace.redraw();
@@ -2526,6 +2598,9 @@ impl PaintAppWindow {
                     if closed_menu {
                         return glib::Propagation::Stop;
                     }
+                    if me.workspace.magnetic_lasso_cancel() {
+                        return glib::Propagation::Stop;
+                    }
                     if me.workspace.state.borrow().doc.has_active_shape() {
                         me.workspace.state.borrow_mut().doc.cancel_active_shape();
                         me.workspace.redraw();
@@ -2536,6 +2611,9 @@ impl PaintAppWindow {
                     return glib::Propagation::Stop;
                 }
                 gdk::Key::Delete | gdk::Key::BackSpace => {
+                    if me.workspace.magnetic_lasso_undo_anchor() {
+                        return glib::Propagation::Stop;
+                    }
                     if me.workspace.state.borrow().doc.has_active_shape() {
                         me.workspace.state.borrow_mut().doc.cancel_active_shape();
                         me.workspace.redraw();

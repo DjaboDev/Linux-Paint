@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::brushes::{draw_stroke, SprayRng, StrokeParams};
 use crate::color::Rgba;
-use crate::flood_fill::fill_region;
+use crate::flood_fill::{fill_region_with_tolerance, DEFAULT_FILL_TOLERANCE};
 use crate::history::History;
 use crate::i18n::tr;
 use crate::image_buf::{validate_dimensions, ImageBuffer, ImageError};
@@ -182,6 +182,7 @@ pub struct Document {
     pub outline_style: OutlineStyle,
     pub fill_style: FillStyle,
     pub bucket_fill: bool,
+    pub fill_tolerance: u8,
     pub antialias: bool,
 
     // Selection & non-destructive editable shape staging
@@ -225,6 +226,7 @@ impl Document {
             outline_style: OutlineStyle::Solid,
             fill_style: FillStyle::None,
             bucket_fill: true,
+            fill_tolerance: DEFAULT_FILL_TOLERANCE,
             antialias: true,
             selection_mode: SelectionMode::Rect,
             transparent_selection: false,
@@ -257,6 +259,27 @@ impl Document {
 
     pub fn active_image_mut(&mut self) -> &mut ImageBuffer {
         &mut self.active_layer_mut().image
+    }
+
+    /// Returns `true` when layer `idx` should vacate/erase pixels to true transparency:
+    /// always true for upper layers (`idx > 0`), and true for the base layer (`idx == 0`)
+    /// whenever it already contains transparent pixels (e.g., New Transparent, transparent PNG,
+    /// transparent canvas background toggle, or after Remove Background).
+    pub fn layer_uses_transparency(&self, idx: usize) -> bool {
+        idx > 0
+            || self
+                .layers
+                .get(idx)
+                .is_some_and(|l| l.image.has_transparency())
+    }
+
+    /// Background fill color used when lifting/deleting selections or expanding layer `idx`.
+    pub fn layer_bg_color(&self, idx: usize) -> Rgba {
+        if self.layer_uses_transparency(idx) {
+            Rgba::TRANSPARENT
+        } else {
+            self.secondary
+        }
     }
 
     pub fn width(&self) -> u32 {
@@ -562,12 +585,19 @@ impl Document {
 
     /// Continues a freehand stroke from `a` to `b`.
     pub fn continue_stroke(&mut self, a: (i32, i32), b: (i32, i32), right_button: bool) {
+        let idx = self.active_layer;
+        let effective_secondary = if self.tool == Tool::Eraser && self.layer_uses_transparency(idx)
+        {
+            Rgba::TRANSPARENT
+        } else {
+            self.secondary
+        };
         let params = StrokeParams {
             tool: self.tool,
             brush_style: self.brush_style,
             eraser_shape: self.eraser_shape,
             primary: self.primary,
-            secondary: self.secondary,
+            secondary: effective_secondary,
             right_button,
             width: self.stroke_width,
             hardness: self.hardness,
@@ -575,7 +605,6 @@ impl Document {
             stroke_distance: self.stroke_distance,
         };
         let seg_len = ((b.0 - a.0) as f32).hypot((b.1 - a.1) as f32);
-        let idx = self.active_layer;
         if let Some(dirty) = draw_stroke(&mut self.layers[idx].image, a, b, params, &mut self.rng) {
             self.stroke_dirty = Some(match self.stroke_dirty {
                 Some(prev) => prev.union(dirty),
@@ -884,6 +913,10 @@ impl Document {
         self.cancel_active_shape();
     }
 
+    pub fn set_fill_tolerance(&mut self, tolerance: u8) {
+        self.fill_tolerance = tolerance.min(100);
+    }
+
     /// Bucket flood-fill at `(x, y)` on the active layer.
     pub fn bucket_fill_at(&mut self, x: i32, y: i32, right_button: bool) -> bool {
         if !self.bucket_fill {
@@ -898,7 +931,13 @@ impl Document {
         };
         let idx = self.active_layer;
         let snapshot = self.layers[idx].image.clone();
-        if fill_region(&mut self.layers[idx].image, x, y, color) {
+        if fill_region_with_tolerance(
+            &mut self.layers[idx].image,
+            x,
+            y,
+            color,
+            self.fill_tolerance,
+        ) {
             self.history.push_layer_full(idx, snapshot);
             self.dirty = true;
             true
@@ -1086,18 +1125,13 @@ impl Document {
 
     pub fn lift_selection(&mut self) {
         let idx = self.active_layer;
+        let fill_under = self.layer_bg_color(idx);
         if let Some(sel) = &mut self.selection
             && sel.floating.is_none()
             && !sel.is_empty()
         {
             self.history
                 .push_layer_full(idx, self.layers[idx].image.clone());
-            // Upper transparent layers lift cleanly to transparent; bottom layer uses secondary color
-            let fill_under = if idx == 0 {
-                self.secondary
-            } else {
-                Rgba::TRANSPARENT
-            };
             sel.lift(&mut self.layers[idx].image, fill_under);
             self.dirty = true;
         }
@@ -1134,14 +1168,10 @@ impl Document {
             return false;
         }
         let idx = self.active_layer;
+        let fill_color = self.layer_bg_color(idx);
         if sel.floating.is_none() {
             self.history
                 .push_layer_full(idx, self.layers[idx].image.clone());
-            let fill_color = if idx == 0 {
-                self.secondary
-            } else {
-                Rgba::TRANSPARENT
-            };
             let w = sel.bounds.w as u32;
             let h = sel.bounds.h as u32;
             for ly in 0..h {
@@ -1380,11 +1410,7 @@ impl Document {
             let img = if scale {
                 layer.image.resize_scaled(width, height)?
             } else {
-                let bg = if i == 0 {
-                    self.secondary
-                } else {
-                    Rgba::TRANSPARENT
-                };
+                let bg = self.layer_bg_color(i);
                 layer.image.resize_canvas(width, height, bg)?
             };
             let mut nl = layer.clone();
@@ -1416,11 +1442,7 @@ impl Document {
         let oy = -new_rect.y;
         let mut next = Vec::with_capacity(self.layers.len());
         for (i, layer) in self.layers.iter().enumerate() {
-            let bg = if i == 0 {
-                self.secondary
-            } else {
-                Rgba::TRANSPARENT
-            };
+            let bg = self.layer_bg_color(i);
             let img = layer.image.resize_canvas_with_offset(nw, nh, ox, oy, bg)?;
             let mut nl = layer.clone();
             nl.image = img;
@@ -1780,6 +1802,73 @@ mod tests {
     }
 
     #[test]
+    fn bucket_fill_antialiased_triangle_eliminates_white_halo() {
+        // Draw an anti-aliased black triangle on white canvas (exact user workflow)
+        let mut doc = Document::new_blank(140, 140, Rgba::WHITE);
+        doc.primary = Rgba::BLACK;
+        doc.set_width(3);
+        doc.antialias = true;
+        doc.update_shape_preview(ShapeKind::Triangle, (20, 20), (120, 120), false, false);
+        doc.commit_active_shape();
+
+        // Fill interior with black using default tolerance (22%)
+        assert!(doc.bucket_fill_at(70, 90, false));
+        // Scan well inside the triangle bounding region: no bright white/gray halo should remain!
+        let mut bright_interior = 0usize;
+        for y in 40..118 {
+            // Left and right inner boundaries of triangle (20,120)-(70,20)-(120,120)
+            let t = (y - 20) as f32 / 100.0;
+            let x_left = (70.0 - 50.0 * t).ceil() as u32 + 2;
+            let x_right = (70.0 + 50.0 * t).floor() as u32 - 2;
+            for x in x_left..=x_right {
+                let p = doc.active_image().get_pixel(x, y);
+                if p.r > 25 || p.g > 25 || p.b > 25 {
+                    bright_interior += 1;
+                }
+            }
+        }
+        assert_eq!(
+            bright_interior, 0,
+            "expected zero bright anti-aliased halo pixels inside filled black triangle"
+        );
+        // Outside the triangle must still be pure white
+        assert_eq!(doc.active_image().get_pixel(5, 5), Rgba::WHITE);
+    }
+
+    #[test]
+    fn bucket_fill_antialiased_triangle_with_color_blends_edges_cleanly() {
+        let mut doc = Document::new_blank(140, 140, Rgba::WHITE);
+        doc.primary = Rgba::BLACK;
+        doc.set_width(3);
+        doc.antialias = true;
+        doc.update_shape_preview(ShapeKind::Triangle, (20, 20), (120, 120), false, false);
+        doc.commit_active_shape();
+
+        doc.primary = Rgba::rgb(220, 20, 20);
+        assert!(doc.bucket_fill_at(70, 90, false));
+
+        // Center must be pure red, and no white/light-gray halo pixels (g > 40 & b > 40) inside!
+        assert_eq!(doc.active_image().get_pixel(70, 90), Rgba::rgb(220, 20, 20));
+        let mut white_halo = 0usize;
+        for y in 40..118 {
+            let t = (y - 20) as f32 / 100.0;
+            let x_left = (70.0 - 50.0 * t).ceil() as u32 + 2;
+            let x_right = (70.0 + 50.0 * t).floor() as u32 - 2;
+            for x in x_left..=x_right {
+                let p = doc.active_image().get_pixel(x, y);
+                if p.g > 50 && p.b > 50 {
+                    white_halo += 1;
+                }
+            }
+        }
+        assert_eq!(
+            white_halo, 0,
+            "expected zero white halo pixels inside red-filled black triangle"
+        );
+        assert_eq!(doc.active_image().get_pixel(5, 5), Rgba::WHITE);
+    }
+
+    #[test]
     fn rotate_selection_leaves_outside_pixels_intact_and_without_selection_rotates_canvas() {
         let mut doc = Document::new_blank(30, 20, Rgba::WHITE);
         let green = Rgba::rgb(0, 200, 0);
@@ -1935,6 +2024,38 @@ mod tests {
         doc.begin_stroke((30, 20), true);
         doc.end_stroke();
         assert_eq!(doc.active_image().get_pixel(30, 20).a, 0);
+    }
+
+    #[test]
+    fn transparent_canvas_keeps_true_transparency_when_moving_or_deleting_selection() {
+        let mut doc = Document::new_blank(80, 60, Rgba::TRANSPARENT);
+        doc.primary = Rgba::BLACK;
+        doc.secondary = Rgba::WHITE;
+        for y in 15..25 {
+            for x in 15..25 {
+                doc.active_image_mut().set_pixel(x, y, Rgba::BLACK);
+            }
+        }
+        // Select the drawing and move it right — the vacated area MUST stay transparent (a == 0), NOT white!
+        doc.select_rect(Rect::new(12, 12, 16, 16));
+        doc.move_selection(30, 0);
+        doc.commit_selection();
+        assert_eq!(doc.active_image().get_pixel(20, 20).a, 0);
+        assert_eq!(doc.active_image().get_pixel(50, 20), Rgba::BLACK);
+
+        // Deleting a selection on transparent canvas MUST also leave transparent (a == 0)
+        doc.select_rect(Rect::new(45, 12, 16, 16));
+        assert!(doc.delete_selection());
+        assert_eq!(doc.active_image().get_pixel(50, 20).a, 0);
+
+        // Left-click Eraser on transparent canvas MUST erase to transparent (a == 0)
+        doc.active_image_mut().set_pixel(30, 30, Rgba::BLACK);
+        doc.tool = Tool::Eraser;
+        doc.set_width(8);
+        doc.set_hardness(100);
+        doc.begin_stroke((30, 30), false);
+        doc.end_stroke();
+        assert_eq!(doc.active_image().get_pixel(30, 30).a, 0);
     }
 
     #[test]

@@ -84,6 +84,7 @@ impl Rect {
 pub enum SelectionMode {
     Rect,
     FreeForm,
+    MagneticLasso,
 }
 
 /// Active selection state: bounds, optional per-pixel shape mask (for free-form/inverted selections),

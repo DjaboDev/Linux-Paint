@@ -119,7 +119,7 @@ pub fn composite_inpainted_roi(
                 out_data[dst_off] = inp_data[src_off];
                 out_data[dst_off + 1] = inp_data[src_off + 1];
                 out_data[dst_off + 2] = inp_data[src_off + 2];
-                out_data[dst_off + 3] = 255;
+                out_data[dst_off + 3] = inp_data[src_off + 3];
             } else {
                 let t = m as f32 / 255.0;
                 let inv = 1.0 - t;
@@ -131,13 +131,80 @@ pub fn composite_inpainted_roi(
                 out_data[dst_off + 2] = (out_data[dst_off + 2] as f32 * inv
                     + inp_data[src_off + 2] as f32 * t)
                     .round() as u8;
-                out_data[dst_off + 3] = (out_data[dst_off + 3] as f32 * inv + 255.0 * t)
+                out_data[dst_off + 3] = (out_data[dst_off + 3] as f32 * inv
+                    + inp_data[src_off + 3] as f32 * t)
                     .round()
                     .clamp(0.0, 255.0) as u8;
             }
         }
     }
     out
+}
+
+/// Diffuses the alpha channel from unmasked surrounding pixels into the masked area.
+/// - For fully opaque regions, returns `255` everywhere immediately.
+/// - For objects on a transparent canvas/layer, smoothly diffuses `alpha = 0` so erasing
+///   removes the object cleanly to true transparency instead of painting an opaque gray blob.
+fn inpaint_alpha_channel(crop: &ImageBuffer, roi_mask: &[bool]) -> Vec<u8> {
+    let rw = crop.width() as usize;
+    let rh = crop.height() as usize;
+    let n = rw * rh;
+
+    let mut any_transparent = false;
+    let mut sum_a = 0.0f64;
+    let mut cnt = 0usize;
+    for (i, &masked) in roi_mask.iter().enumerate().take(n) {
+        if !masked {
+            let a = crop.data()[i * 4 + 3];
+            if a < 255 {
+                any_transparent = true;
+            }
+            sum_a += a as f64;
+            cnt += 1;
+        }
+    }
+    if !any_transparent {
+        return vec![255u8; n];
+    }
+
+    let avg_a = if cnt > 0 {
+        (sum_a / cnt as f64) as f32
+    } else {
+        0.0
+    };
+    let mut alpha = vec![0.0f32; n];
+    for i in 0..n {
+        alpha[i] = if roi_mask[i] {
+            avg_a
+        } else {
+            crop.data()[i * 4 + 3] as f32
+        };
+    }
+
+    // Harmonic SOR relaxation for smooth alpha continuation
+    let omega = 1.65f32;
+    for _ in 0..90 {
+        for ry in 1..rh.saturating_sub(1) {
+            let row = ry * rw;
+            for rx in 1..rw.saturating_sub(1) {
+                let idx = row + rx;
+                if !roi_mask[idx] {
+                    continue;
+                }
+                let nb = 0.25
+                    * (alpha[idx - 1] + alpha[idx + 1] + alpha[idx - rw] + alpha[idx + rw]);
+                alpha[idx] += omega * (nb - alpha[idx]);
+            }
+        }
+    }
+
+    alpha
+        .into_iter()
+        .map(|a| {
+            let v = a.round().clamp(0.0, 255.0) as u8;
+            if v < 8 { 0 } else { v }
+        })
+        .collect()
 }
 
 /// Fast pure-Rust harmonic diffusion inpainter (instant local fallback when LaMa weights are not
@@ -223,13 +290,19 @@ pub fn fast_diffusion_inpaint(
         }
     }
 
+    let inpainted_alpha = inpaint_alpha_channel(&crop, &roi_mask);
     let mut inpainted = ImageBuffer::blank(crop.width(), crop.height(), Rgba::TRANSPARENT);
     let data = inpainted.data_mut();
     for i in 0..(rw * rh) {
-        data[i * 4] = buf[i * 3].round().clamp(0.0, 255.0) as u8;
-        data[i * 4 + 1] = buf[i * 3 + 1].round().clamp(0.0, 255.0) as u8;
-        data[i * 4 + 2] = buf[i * 3 + 2].round().clamp(0.0, 255.0) as u8;
-        data[i * 4 + 3] = 255;
+        let a = inpainted_alpha[i];
+        if a == 0 {
+            data[i * 4..i * 4 + 4].copy_from_slice(&[0, 0, 0, 0]);
+        } else {
+            data[i * 4] = buf[i * 3].round().clamp(0.0, 255.0) as u8;
+            data[i * 4 + 1] = buf[i * 3 + 1].round().clamp(0.0, 255.0) as u8;
+            data[i * 4 + 2] = buf[i * 3 + 2].round().clamp(0.0, 255.0) as u8;
+            data[i * 4 + 3] = a;
+        }
     }
 
     Ok(composite_inpainted_roi(source, roi, &inpainted, mask_full, 2))
@@ -239,14 +312,13 @@ pub fn fast_diffusion_inpaint(
 mod onnx {
     use fast_image_resize::images::Image as FirImage;
     use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
-    use ort::environment::Environment;
     use ort::session::Session;
     use ort::value::Tensor;
 
     use super::*;
-    use crate::models::{model_path, ModelId};
+    use crate::models::{model_path, shared_ort_env, ModelId};
 
-    static LAMA_SESSION: Mutex<Option<(Environment, Session)>> = Mutex::new(None);
+    static LAMA_SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
     /// Runs local LaMa ONNX inpainting (`lama_fp32.onnx`) on the masked area and composites the
     /// result seamlessly back into `source`.
@@ -280,8 +352,22 @@ mod onnx {
             }
         }
         let dilated_mask = dilate_ellipse(&roi_mask, rw as usize, rh as usize, 3);
+        let roi_mask_bool: Vec<bool> = dilated_mask.iter().map(|&v| v > 127).collect();
+        let inpainted_alpha = inpaint_alpha_channel(&crop, &roi_mask_bool);
 
-        // Prepare RGB (composite over neutral gray if transparent)
+        // Fast path: if every masked pixel sits on a completely transparent background, erase
+        // directly to true transparency without wasting seconds running LaMa on empty alpha!
+        let all_masked_transparent = roi_mask_bool
+            .iter()
+            .zip(inpainted_alpha.iter())
+            .filter(|&(&m, _)| m)
+            .all(|(_, &a)| a == 0);
+        if all_masked_transparent {
+            let blank_roi = ImageBuffer::blank(rw, rh, Rgba::TRANSPARENT);
+            return Ok(composite_inpainted_roi(source, roi, &blank_roi, mask_full, 2));
+        }
+
+        // Prepare RGB (composite over neutral gray if partially transparent)
         let mut rgb = Vec::with_capacity((rw as usize) * (rh as usize) * 3);
         for px in crop.data().chunks_exact(4) {
             let a = px[3] as f32 / 255.0;
@@ -308,7 +394,7 @@ mod onnx {
             .resize(
                 &src_m,
                 &mut mask_512,
-                &ResizeOptions::new().resize_alg(ResizeAlg::Nearest),
+                &ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Box)),
             )
             .map_err(|e| CutoutError::Runtime(e.to_string()))?;
 
@@ -322,7 +408,7 @@ mod onnx {
             img_tensor_data[i] = rgb_bytes[off] as f32 / 255.0;
             img_tensor_data[hw + i] = rgb_bytes[off + 1] as f32 / 255.0;
             img_tensor_data[2 * hw + i] = rgb_bytes[off + 2] as f32 / 255.0;
-            mask_tensor_data[i] = if mask_bytes[i] > 127 { 1.0 } else { 0.0 };
+            mask_tensor_data[i] = if mask_bytes[i] > 16 { 1.0 } else { 0.0 };
         }
 
         let img_tensor = Tensor::from_array(([1usize, 3, 512, 512], img_tensor_data))
@@ -335,24 +421,20 @@ mod onnx {
                 .lock()
                 .map_err(|_| CutoutError::Runtime("LaMa session lock poisoned".into()))?;
             if guard.is_none() {
-                let env = ort::init()
-                    .with_name("LinuxPaint-LaMa")
-                    .with_telemetry(false)
-                    .build()
-                    .map_err(|e| CutoutError::Runtime(e.to_string()))?;
+                let env = shared_ort_env()?;
                 let threads = std::thread::available_parallelism()
                     .map(|n| n.get())
                     .unwrap_or(2)
                     .clamp(1, 4);
-                let session = Session::builder(&env)
+                let session = Session::builder(env)
                     .map_err(|e| CutoutError::Runtime(e.to_string()))?
                     .with_intra_threads(threads)
                     .map_err(|e| CutoutError::Runtime(e.to_string()))?
                     .commit_from_file(&path)
                     .map_err(|e| CutoutError::Runtime(e.to_string()))?;
-                *guard = Some((env, session));
+                *guard = Some(session);
             }
-            let (_, session) = guard.as_mut().unwrap();
+            let session = guard.as_mut().unwrap();
             let in_names: Vec<String> = session
                 .inputs()
                 .iter()
@@ -406,10 +488,15 @@ mod onnx {
         let mut inpainted_roi = ImageBuffer::blank(rw, rh, Rgba::TRANSPARENT);
         let dst = inpainted_roi.data_mut();
         for i in 0..((rw as usize) * (rh as usize)) {
-            dst[i * 4] = roi_bytes[i * 3];
-            dst[i * 4 + 1] = roi_bytes[i * 3 + 1];
-            dst[i * 4 + 2] = roi_bytes[i * 3 + 2];
-            dst[i * 4 + 3] = 255;
+            let a = inpainted_alpha[i];
+            if a == 0 {
+                dst[i * 4..i * 4 + 4].copy_from_slice(&[0, 0, 0, 0]);
+            } else {
+                dst[i * 4] = roi_bytes[i * 3];
+                dst[i * 4 + 1] = roi_bytes[i * 3 + 1];
+                dst[i * 4 + 2] = roi_bytes[i * 3 + 2];
+                dst[i * 4 + 3] = a;
+            }
         }
 
         Ok(composite_inpainted_roi(source, roi, &inpainted_roi, mask_full, 3))

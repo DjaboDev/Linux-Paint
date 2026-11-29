@@ -56,6 +56,16 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
                 </svg>"##
             );
         }
+        "magnetic_lasso" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <ellipse cx="10.5" cy="9.5" rx="7.2" ry="5.5" fill="none" stroke="{color_hex}" stroke-width="1.6" stroke-dasharray="2.6 1.8"/>
+                    <path d="M7.8 14.8c-1.8 1.4-2.2 3.4-.7 4.7 1.3 1.1 3.2.7 3.7-1.1" fill="none" stroke="{color_hex}" stroke-width="1.6" stroke-linecap="round"/>
+                    <path d="M14.5 13.5v4.1a3.2 3.2 0 0 0 6.4 0v-4.1" fill="none" stroke="#ef4444" stroke-width="2.3" stroke-linecap="butt"/>
+                    <path d="M14.5 13.2v1.6M20.9 13.2v1.6" stroke="#e2e8f0" stroke-width="2.4" stroke-linecap="butt"/>
+                </svg>"##
+            );
+        }
         "magic_eraser" => {
             return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
                 <path d="M3.5 15.2l7.4-7.4a1.6 1.6 0 0 1 2.2 0l4.4 4.4a1.6 1.6 0 0 1 0 2.2l-5.2 5.2H7.6z" fill="#f472b6" stroke="#db2777" stroke-width="1"/>
@@ -377,13 +387,20 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
     )
 }
 
-/// Renders an SVG glyph to a `gdk::MemoryTexture` at the requested pixel size.
+/// Supersampling factor for SVG icons and circular swatches so every glyph renders at
+/// razor-sharp vector resolution on 1×, 1.25×, 1.5×, 2×, and 3× HiDPI displays across all UI scales.
+const ICON_HIDPI_SCALE: u32 = 3;
+
+/// Renders an SVG glyph to a `gdk::MemoryTexture` at 3× HiDPI supersampled resolution.
+/// Callers set `gtk::Image::set_pixel_size(size)` for exact logical layout while GTK4/GSK
+/// renders the high-resolution texture crisply into physical framebuffer pixels.
 pub fn glyph_texture(key: &str, size: u32, color_hex: &str) -> gdk::MemoryTexture {
     let svg = glyph_svg(key, color_hex);
-    let mut pixmap = tiny_skia::Pixmap::new(size.max(1), size.max(1)).expect("valid icon size");
+    let raster = (size.max(1) * ICON_HIDPI_SCALE).max(24);
+    let mut pixmap = tiny_skia::Pixmap::new(raster, raster).expect("valid icon size");
     if let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()) {
-        let sx = size as f32 / tree.size().width();
-        let sy = size as f32 / tree.size().height();
+        let sx = raster as f32 / tree.size().width();
+        let sy = raster as f32 / tree.size().height();
         resvg::render(
             &tree,
             tiny_skia::Transform::from_scale(sx, sy),
@@ -392,21 +409,23 @@ pub fn glyph_texture(key: &str, size: u32, color_hex: &str) -> gdk::MemoryTextur
     }
     let bytes = glib::Bytes::from(pixmap.data());
     gdk::MemoryTexture::new(
-        size as i32,
-        size as i32,
+        raster as i32,
+        raster as i32,
         gdk::MemoryFormat::R8g8b8a8Premultiplied,
         &bytes,
-        (size * 4) as usize,
+        (raster * 4) as usize,
     )
 }
 
-/// Renders a crisp anti-aliased **circular** color swatch (matching Windows 11 MS Paint's Fluent palette).
+/// Renders a crisp HiDPI anti-aliased **circular** color swatch (matching Windows 11 MS Paint's Fluent palette).
 pub fn circle_swatch_texture(color: Rgba, size: u32) -> gdk::MemoryTexture {
-    let dim = size.max(8) as usize;
+    let scale = ICON_HIDPI_SCALE as f32;
+    let dim = (size.max(8) * ICON_HIDPI_SCALE) as usize;
     let mut data = vec![0u8; dim * dim * 4];
     let center = (dim as f32 - 1.0) * 0.5;
-    let outer_r = dim as f32 * 0.5 - 0.5;
-    let inner_r = outer_r - 1.1;
+    let outer_r = dim as f32 * 0.5 - 0.5 * scale;
+    let inner_r = outer_r - 1.1 * scale;
+    let cell = (4 * ICON_HIDPI_SCALE as usize).max(4);
 
     for y in 0..dim {
         let dy = y as f32 - center;
@@ -417,14 +436,14 @@ pub fn circle_swatch_texture(color: Rgba, size: u32) -> gdk::MemoryTexture {
             if cov <= 0.0 {
                 continue;
             }
-            let bg = if ((x / 4) + (y / 4)) % 2 == 0 {
+            let bg = if ((x / cell) + (y / cell)).is_multiple_of(2) {
                 Rgba::rgb(0xe8, 0xe8, 0xe8)
             } else {
                 Rgba::rgb(0xa4, 0xa4, 0xa4)
             };
             let fill = Rgba::blend_over(bg, color);
             // Subtle crisp rim so black swatches stay visible on dark backgrounds and white on light
-            let border_mix = ((dist - inner_r).clamp(0.0, 1.0)) * 0.35;
+            let border_mix = ((dist - inner_r) / scale).clamp(0.0, 1.0) * 0.35;
             let rim = 165.0f32;
             let r = (fill.r as f32 * (1.0 - border_mix) + rim * border_mix).round() as u8;
             let g = (fill.g as f32 * (1.0 - border_mix) + rim * border_mix).round() as u8;
@@ -448,13 +467,14 @@ pub fn circle_swatch_texture(color: Rgba, size: u32) -> gdk::MemoryTexture {
     )
 }
 
-/// Renders an unused circular custom-color slot (hollow subtle ring, matching Windows 11 MS Paint).
+/// Renders an unused HiDPI circular custom-color slot (hollow subtle ring, matching Windows 11 MS Paint).
 pub fn empty_circle_swatch_texture(size: u32) -> gdk::MemoryTexture {
-    let dim = size.max(8) as usize;
+    let scale = ICON_HIDPI_SCALE as f32;
+    let dim = (size.max(8) * ICON_HIDPI_SCALE) as usize;
     let mut data = vec![0u8; dim * dim * 4];
     let center = (dim as f32 - 1.0) * 0.5;
-    let outer_r = dim as f32 * 0.5 - 0.8;
-    let inner_r = outer_r - 1.3;
+    let outer_r = dim as f32 * 0.5 - 0.8 * scale;
+    let inner_r = outer_r - 1.2 * scale;
 
     for y in 0..dim {
         let dy = y as f32 - center;

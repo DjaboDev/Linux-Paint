@@ -4,15 +4,17 @@ use std::sync::Mutex;
 
 use fast_image_resize::images::Image as FirImage;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
-use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::Tensor;
 use paint_core::ImageBuffer;
 
-use crate::models::{download_model_id, model_exists as registry_model_exists, model_path as registry_model_path, ModelId};
+use crate::models::{
+    download_model_id, model_exists as registry_model_exists, model_path as registry_model_path,
+    shared_ort_env, ModelId,
+};
 use crate::CutoutError;
 
-static SESSION: Mutex<Option<(Environment, Session)>> = Mutex::new(None);
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 /// Reuses the exact same cache path as Linux Paint 0.4.x so users never re-download the 220 MB model.
 pub fn model_path() -> PathBuf {
@@ -79,24 +81,20 @@ pub fn ai_alpha(rgba: &ImageBuffer) -> Result<Vec<u8>, CutoutError> {
             .lock()
             .map_err(|_| CutoutError::Runtime("ONNX session lock poisoned".into()))?;
         if guard.is_none() {
-            let env = ort::init()
-                .with_name("LinuxPaint")
-                .with_telemetry(false)
-                .build()
-                .map_err(|e| CutoutError::Runtime(e.to_string()))?;
+            let env = shared_ort_env()?;
             let threads = std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(2)
                 .clamp(1, 4);
-            let session = Session::builder(&env)
+            let session = Session::builder(env)
                 .map_err(|e| CutoutError::Runtime(e.to_string()))?
                 .with_intra_threads(threads)
                 .map_err(|e| CutoutError::Runtime(e.to_string()))?
                 .commit_from_file(&path)
                 .map_err(|e| CutoutError::Runtime(e.to_string()))?;
-            *guard = Some((env, session));
+            *guard = Some(session);
         }
-        let (_, session) = guard.as_mut().unwrap();
+        let session = guard.as_mut().unwrap();
         let input_name = session.inputs()[0].name().to_string();
         let outputs = session
             .run(ort::inputs![input_name.as_str() => input_tensor])

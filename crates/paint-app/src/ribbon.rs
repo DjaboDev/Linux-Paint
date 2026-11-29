@@ -20,6 +20,7 @@ pub struct RibbonCallbacks {
     pub on_tool: Rc<dyn Fn(Tool)>,
     pub on_brush_style: Rc<dyn Fn(BrushStyle)>,
     pub on_eraser_shape: Rc<dyn Fn(EraserShape)>,
+    pub on_fill_tolerance: Rc<dyn Fn(u8)>,
     pub on_outline: Rc<dyn Fn(OutlineStyle)>,
     pub on_fill: Rc<dyn Fn(FillStyle)>,
     pub on_color: Rc<dyn Fn(Rgba, bool)>,
@@ -53,7 +54,9 @@ pub struct Ribbon {
     pub active_color_slot: Rc<Cell<u8>>,
     pub custom_swatches: Vec<CustomSwatchEntry>,
     pub default_font: String,
+    shapes_scroll: gtk::ScrolledWindow,
     svg_icons: Vec<(gtk::Image, Rc<RefCell<String>>, u32)>,
+    select_icon_entry: (gtk::Image, Rc<RefCell<String>>, u32),
     brush_rows: Vec<BrushRowEntry>,
     updating_ui: Rc<Cell<bool>>,
 }
@@ -95,12 +98,14 @@ impl Ribbon {
         select_btn.add_css_class("ribbon-icon-split");
         select_btn.set_focus_on_click(false);
         select_btn.set_tooltip_text(Some(&tr("Select")));
-        select_btn.set_child(Some(&make_svg_image(&mut svg_icons, "select", 19)));
+        let select_icon_img = make_svg_image(&mut svg_icons, "select", 19);
+        let select_icon_entry = svg_icons.last().unwrap().clone();
+        select_btn.set_child(Some(&select_icon_img));
         {
             let on_tool = cb.on_tool.clone();
             let upd = updating_ui.clone();
-            select_btn.connect_toggled(move |b| {
-                if !upd.get() && b.is_active() {
+            select_btn.connect_toggled(move |_| {
+                if !upd.get() {
                     on_tool(Tool::Select);
                 }
             });
@@ -116,7 +121,7 @@ impl Ribbon {
 
         let sel_pop = make_fluent_popover();
         let sel_pop_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        sel_pop_box.set_size_request(196, -1);
+        sel_pop_box.set_size_request(210, -1);
 
         let rect_sel_btn = fluent_menu_btn(
             &mut svg_icons,
@@ -128,6 +133,12 @@ impl Ribbon {
             &mut svg_icons,
             Some("polygon"),
             &tr("Free-form selection"),
+            None,
+        );
+        let mag_sel_btn = fluent_menu_btn(
+            &mut svg_icons,
+            Some("magnetic_lasso"),
+            &tr("Magnetic lasso"),
             None,
         );
         let sel_all_btn = fluent_menu_btn(
@@ -168,6 +179,14 @@ impl Ribbon {
                 on_mode(SelectionMode::FreeForm);
             });
         }
+        {
+            let on_mode = cb.on_select_mode.clone();
+            let p = sel_pop.clone();
+            mag_sel_btn.connect_clicked(move |_| {
+                p.popdown();
+                on_mode(SelectionMode::MagneticLasso);
+            });
+        }
         for (btn, act) in [
             (&sel_all_btn, "select_all"),
             (&inv_sel_btn, "invert_selection"),
@@ -196,6 +215,7 @@ impl Ribbon {
 
         sel_pop_box.append(&rect_sel_btn);
         sel_pop_box.append(&free_sel_btn);
+        sel_pop_box.append(&mag_sel_btn);
         sel_pop_box.append(&fluent_sep());
         sel_pop_box.append(&sel_all_btn);
         sel_pop_box.append(&inv_sel_btn);
@@ -371,6 +391,35 @@ impl Ribbon {
                     on_tool(tool);
                 }
             });
+            if tool == Tool::Bucket {
+                let tol_pop = make_fluent_popover();
+                let tol_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                for (lbl, val) in [
+                    (tr("Exact (0%)"), 0u8),
+                    ("15%".to_string(), 15),
+                    (tr("Default (22%)"), 22),
+                    ("40%".to_string(), 40),
+                    ("65%".to_string(), 65),
+                    ("85%".to_string(), 85),
+                ] {
+                    let mb = fluent_menu_btn(&mut svg_icons, Some("bucket"), &lbl, None);
+                    let on_tol = cb.on_fill_tolerance.clone();
+                    let p = tol_pop.clone();
+                    mb.connect_clicked(move |_| {
+                        p.popdown();
+                        on_tol(val);
+                    });
+                    tol_box.append(&mb);
+                }
+                tol_pop.set_child(Some(&tol_box));
+                tol_pop.set_parent(&b);
+                let pop_destroy = tol_pop.clone();
+                b.connect_destroy(move |_| pop_destroy.unparent());
+                let rclick = gtk::GestureClick::new();
+                rclick.set_button(3);
+                rclick.connect_pressed(move |_, _, _, _| tol_pop.popup());
+                b.add_controller(rclick);
+            }
             if tool == Tool::Eraser {
                 let er_pop = make_fluent_popover();
                 let er_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -821,10 +870,33 @@ impl Ribbon {
             active_color_slot,
             custom_swatches,
             default_font,
+            shapes_scroll,
             svg_icons,
+            select_icon_entry,
             brush_rows,
             updating_ui,
         }
+    }
+
+    pub fn sync_selection_mode(&self, mode: SelectionMode, scale_factor: f32) {
+        let key = match mode {
+            SelectionMode::Rect => "select",
+            SelectionMode::FreeForm => "polygon",
+            SelectionMode::MagneticLasso => "magnetic_lasso",
+        };
+        if self.select_icon_entry.1.borrow().as_str() == key {
+            return;
+        }
+        *self.select_icon_entry.1.borrow_mut() = key.to_string();
+        let dark = is_dark_theme(&self.root);
+        let fg = if dark { "#e6e6e6" } else { "#242424" };
+        let scaled = ((self.select_icon_entry.2 as f32) * scale_factor)
+            .round()
+            .max(12.0) as u32;
+        self.select_icon_entry
+            .0
+            .set_paintable(Some(&glyph_texture(key, scaled, fg)));
+        self.select_icon_entry.0.set_pixel_size(scaled as i32);
     }
 
     pub fn refresh_icons(&self, scale_factor: f32) {
@@ -835,6 +907,13 @@ impl Ribbon {
             img.set_paintable(Some(&glyph_texture(&key.borrow(), scaled, fg)));
             img.set_pixel_size(scaled as i32);
         }
+        // Keep all 3 rows × 6 columns of Shapes unclipped across Default / Medium / Large UI scales
+        let sw = (156.0 * scale_factor).round() as i32;
+        let sh = (64.0 * scale_factor).round() as i32;
+        self.shapes_scroll.set_min_content_width(sw);
+        self.shapes_scroll.set_max_content_width(sw);
+        self.shapes_scroll.set_min_content_height(sh);
+        self.shapes_scroll.set_max_content_height(sh);
         for (_, _, pic, style) in &self.brush_rows {
             let tex = brush_preview_texture(*style, 104, 28, fg);
             pic.set_paintable(Some(&tex));

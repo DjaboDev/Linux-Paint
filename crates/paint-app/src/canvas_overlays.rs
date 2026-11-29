@@ -18,12 +18,15 @@ pub struct LeftSlidersCallbacks {
     pub on_width: Rc<dyn Fn(u32)>,
     pub on_opacity: Rc<dyn Fn(u8)>,
     pub on_hardness: Rc<dyn Fn(u8)>,
+    pub on_tolerance: Rc<dyn Fn(u8)>,
 }
 
 /// Authentic MS Paint 2026 left-edge vertical floating slider pill:
-/// Size slider (top) + Opacity slider (bottom) + compact Hardness popover at the base.
+/// Size slider (top) + Opacity slider (bottom) + compact Hardness popover at the base,
+/// OR Fill Tolerance slider when the Bucket tool is active.
 pub struct LeftToolSliders {
     pub container: gtk::Box,
+    size_row: gtk::Box,
     size_scale: gtk::Scale,
     size_lbl: gtk::Label,
     opacity_section: gtk::Box,
@@ -31,6 +34,10 @@ pub struct LeftToolSliders {
     opacity_lbl: gtk::Label,
     hardness_scale: gtk::Scale,
     hardness_lbl: gtk::Label,
+    tolerance_section: gtk::Box,
+    tolerance_scale: gtk::Scale,
+    tolerance_lbl: gtk::Label,
+    tolerance_pill_val: gtk::Label,
     icons: Vec<(gtk::Image, &'static str, u32)>,
     updating: Rc<Cell<bool>>,
     self_changing: Rc<Cell<bool>>,
@@ -231,11 +238,91 @@ impl LeftToolSliders {
         opacity_section.append(&opacity_pill);
         opacity_section.append(&opacity_lbl);
 
+        // ---- Pill 3: Bucket Fill Tolerance (0-100%, shown when Tool::Bucket is active) ----
+        let tolerance_section = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        tolerance_section.set_halign(gtk::Align::Start);
+        tolerance_section.set_visible(false);
+
+        let tol_pill = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        tol_pill.add_css_class("left-slider-pill");
+        tol_pill.set_halign(gtk::Align::Start);
+
+        let tol_ico = make_ico(&mut icons, "bucket", 16);
+        tol_ico.set_tooltip_text(Some(&tr("Fill tolerance")));
+
+        let tolerance_scale = gtk::Scale::with_range(gtk::Orientation::Vertical, 0.0, 100.0, 1.0);
+        tolerance_scale.add_css_class("left-slider-scale");
+        tolerance_scale.set_inverted(true);
+        tolerance_scale.set_has_origin(true);
+        tolerance_scale.set_increments(1.0, 5.0);
+        tolerance_scale.set_draw_value(false);
+        tolerance_scale.set_size_request(26, 186);
+        tolerance_scale.set_value(paint_core::flood_fill::DEFAULT_FILL_TOLERANCE as f64);
+        tolerance_scale.set_tooltip_text(Some(&format!(
+            "{}: {}%",
+            tr("Tolerance"),
+            paint_core::flood_fill::DEFAULT_FILL_TOLERANCE
+        )));
+
+        let tolerance_pill_val = gtk::Label::new(Some(&format!(
+            "{}%",
+            paint_core::flood_fill::DEFAULT_FILL_TOLERANCE
+        )));
+        tolerance_pill_val.add_css_class("ribbon-group-caption");
+        tolerance_pill_val.set_halign(gtk::Align::Center);
+
+        let tolerance_lbl = gtk::Label::new(Some(&format!(
+            "{}%",
+            paint_core::flood_fill::DEFAULT_FILL_TOLERANCE
+        )));
+        tolerance_lbl.add_css_class("left-slider-badge");
+        tolerance_lbl.set_valign(gtk::Align::Center);
+        tolerance_lbl.set_visible(false);
+        let tol_hide_gen = Rc::new(Cell::new(0u32));
+
+        {
+            let upd = updating.clone();
+            let sc_flag = self_changing.clone();
+            let on_t = cb.on_tolerance.clone();
+            let lbl = tolerance_lbl.clone();
+            let pval = tolerance_pill_val.clone();
+            let hide_seq = tol_hide_gen.clone();
+            tolerance_scale.connect_value_changed(move |sc| {
+                let tol = sc.value().round().clamp(0.0, 100.0) as u8;
+                sc.set_tooltip_text(Some(&format!("{}: {tol}%", tr("Tolerance"))));
+                lbl.set_text(&format!("{tol}%"));
+                pval.set_text(&format!("{tol}%"));
+                if !upd.get() {
+                    lbl.set_visible(true);
+                    let ticket = hide_seq.get().wrapping_add(1);
+                    hide_seq.set(ticket);
+                    let lbl_c = lbl.clone();
+                    let seq_c = hide_seq.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || {
+                        if seq_c.get() == ticket {
+                            lbl_c.set_visible(false);
+                        }
+                    });
+                    sc_flag.set(true);
+                    on_t(tol);
+                    sc_flag.set(false);
+                }
+            });
+        }
+
+        tol_pill.append(&tol_ico);
+        tol_pill.append(&tolerance_scale);
+        tol_pill.append(&tolerance_pill_val);
+        tolerance_section.append(&tol_pill);
+        tolerance_section.append(&tolerance_lbl);
+
         container.append(&size_row);
         container.append(&opacity_section);
+        container.append(&tolerance_section);
 
         Self {
             container,
+            size_row,
             size_scale,
             size_lbl,
             opacity_section,
@@ -243,20 +330,27 @@ impl LeftToolSliders {
             opacity_lbl,
             hardness_scale,
             hardness_lbl,
+            tolerance_section,
+            tolerance_scale,
+            tolerance_lbl,
+            tolerance_pill_val,
             icons,
             updating,
             self_changing,
         }
     }
 
-    pub fn sync_tool(&self, tool: Tool, width: u32, opacity: u8, hardness: u8) {
-        let show_sliders = matches!(
+    pub fn sync_tool(&self, tool: Tool, width: u32, opacity: u8, hardness: u8, tolerance: u8) {
+        let is_bucket = matches!(tool, Tool::Bucket);
+        let is_stroke = matches!(
             tool,
             Tool::Brush | Tool::Pencil | Tool::Eraser | Tool::Shape(_)
         );
-        self.container.set_visible(show_sliders);
-        let show_opacity = !matches!(tool, Tool::Eraser);
-        self.opacity_section.set_visible(show_opacity);
+        self.container.set_visible(is_stroke || is_bucket);
+        self.size_row.set_visible(is_stroke);
+        self.opacity_section
+            .set_visible(is_stroke && !matches!(tool, Tool::Eraser));
+        self.tolerance_section.set_visible(is_bucket);
 
         if self.self_changing.get() {
             return;
@@ -268,6 +362,9 @@ impl LeftToolSliders {
         self.opacity_lbl.set_text(&format!("{opacity}%"));
         self.hardness_scale.set_value(hardness as f64);
         self.hardness_lbl.set_text(&format!("{hardness}%"));
+        self.tolerance_scale.set_value(tolerance as f64);
+        self.tolerance_lbl.set_text(&format!("{tolerance}%"));
+        self.tolerance_pill_val.set_text(&format!("{tolerance}%"));
         self.updating.set(false);
     }
 
