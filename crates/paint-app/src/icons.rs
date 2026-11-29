@@ -3,8 +3,140 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use gtk::gdk;
 use paint_core::Rgba;
 
-/// Symbolic SVG path definitions authored for Linux Paint (MIT).
+/// Windows 11 Fluent-inspired multicolor & symbolic SVG icons authored for Linux Paint (MIT).
 pub fn glyph_svg(key: &str, color_hex: &str) -> String {
+    // Full-color Fluent icons (do not wrap in monochrome stroke)
+    match key {
+        "pencil" => {
+            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <path d="M4.2 19.8l1.2-4.6 9.8-9.8 3.4 3.4-9.8 9.8z" fill="#f5b041" stroke="#d48817" stroke-width="1.1" stroke-linejoin="round"/>
+                <path d="M15.2 5.4l2.1-2.1a1.5 1.5 0 0 1 2.1 0l1.3 1.3a1.5 1.5 0 0 1 0 2.1l-2.1 2.1z" fill="#f48fb1" stroke="#c96b8b" stroke-width="1"/>
+                <path d="M13.8 6.8l3.4 3.4 1.4-1.4-3.4-3.4z" fill="#cfd8e3"/>
+                <path d="M4.2 19.8l1.2-4.6 3.4 3.4z" fill="#f5d6b8"/>
+                <path d="M4.2 19.8l0.6-2.1 1.5 1.5z" fill="#3b4252"/>
+            </svg>"##.to_string();
+        }
+        "bucket" => {
+            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <path d="M3.5 12.8l7.3-7.3a1.6 1.6 0 0 1 2.3 0l5.6 5.6a1.6 1.6 0 0 1 0 2.3l-5.6 5.6a2 2 0 0 1-2.8 0l-6.8-4.2a1.4 1.4 0 0 1 0-2z" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1.1"/>
+                <path d="M8.5 3.5l5.5 5.5" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round"/>
+                <path d="M17.8 13.2c1.8 1.8 3.2 3.8 3.2 5.5a3.2 3.2 0 1 1-6.4 0c0-1.7 1.4-3.7 3.2-5.5z" fill="#38bdf8"/>
+                <path d="M6.2 12.5h11.6l-4.7 4.7a1.5 1.5 0 0 1-2.1 0z" fill="#38bdf8" opacity="0.85"/>
+            </svg>"##.to_string();
+        }
+        "eraser" => {
+            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <path d="M3.5 14.5l8.8-8.8a1.8 1.8 0 0 1 2.5 0l5.2 5.2a1.8 1.8 0 0 1 0 2.5L13.4 20H8.2l-4.7-4.7a.6.6 0 0 1 0-.8z" fill="#f472b6" stroke="#db2777" stroke-width="1"/>
+                <path d="M3.5 14.5l4.4-4.4 6.6 6.6L11.2 20H8.2z" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
+                <path d="M12.5 20.5h8.5" stroke="#60cdff" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>"##.to_string();
+        }
+        "picker" => {
+            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <path d="M14.2 5.2l4.6 4.6 1.8-1.8a2.3 2.3 0 0 0 0-3.2l-1.4-1.4a2.3 2.3 0 0 0-3.2 0z" fill="#64748b" stroke="#94a3b8" stroke-width="1"/>
+                <path d="M12.6 5.2l6.2 6.2" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+                <path d="M14.2 8.2L6.6 15.8l-1.8 3.6 3.6-1.8 7.6-7.6z" fill="#7dd3fc" fill-opacity="0.35" stroke="#7dd3fc" stroke-width="1.4" stroke-linejoin="round"/>
+                <path d="M4.5 19.5l2.2-1.1-1.1-1.1z" fill="#38bdf8"/>
+            </svg>"##.to_string();
+        }
+        "magnifier" => {
+            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <circle cx="10.2" cy="10.2" r="6.2" fill="#38bdf8" fill-opacity="0.22" stroke="#7dd3fc" stroke-width="1.8"/>
+                <path d="M14.8 14.8l5.6 5.6" stroke="#cbd5e1" stroke-width="2.4" stroke-linecap="round"/>
+                <path d="M7.8 8.2a3.2 3.2 0 0 1 3.6-1.2" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" opacity="0.7"/>
+            </svg>"##.to_string();
+        }
+        "background" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="{color_hex}" stroke-width="1.5" stroke-dasharray="2.5 2"/>
+                    <circle cx="12" cy="9.2" r="2.8" fill="#60cdff"/>
+                    <path d="M6.8 18.2c.6-3.2 2.6-4.7 5.2-4.7s4.6 1.5 5.2 4.7" fill="#60cdff" opacity="0.88"/>
+                    <path d="M4.5 19.5L19.5 4.5" stroke="#f87171" stroke-width="1.6" stroke-linecap="round" opacity="0.85"/>
+                </svg>"##
+            );
+        }
+        "magic_eraser" => {
+            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <path d="M3.5 15.2l7.4-7.4a1.6 1.6 0 0 1 2.2 0l4.4 4.4a1.6 1.6 0 0 1 0 2.2l-5.2 5.2H7.6z" fill="#f472b6" stroke="#db2777" stroke-width="1"/>
+                <path d="M3.5 15.2l3.8-3.8 5.6 5.6-2.6 2.6H7.6z" fill="#e2e8f0"/>
+                <path d="M18 3l.9 2.4L21.3 6.3l-2.4.9L18 9.6l-.9-2.4-2.4-.9 2.4-.9z" fill="#60cdff"/>
+                <circle cx="20.5" cy="11.5" r="1.2" fill="#fbbf24"/>
+            </svg>"##.to_string();
+        }
+        "shapes_group" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <circle cx="9.2" cy="9.5" r="5.6" fill="#60cdff" fill-opacity="0.22" stroke="#60cdff" stroke-width="1.6"/>
+                    <rect x="10.2" y="10.2" width="10.2" height="10.2" rx="1.8" fill="none" stroke="{color_hex}" stroke-width="1.6"/>
+                </svg>"##
+            );
+        }
+        "size_wave" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M3 6.5c4.5-2.2 13.5 2.2 18 0" fill="none" stroke="{color_hex}" stroke-width="1.2" stroke-linecap="round"/>
+                    <path d="M3 12c4.5-2.2 13.5 2.2 18 0" fill="none" stroke="{color_hex}" stroke-width="2.2" stroke-linecap="round"/>
+                    <path d="M3 18c4.5-2.2 13.5 2.2 18 0" fill="none" stroke="#60cdff" stroke-width="3.2" stroke-linecap="round"/>
+                </svg>"##
+            );
+        }
+        "flip_h" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M12 3v18" stroke="{color_hex}" stroke-width="1.4" stroke-dasharray="2 2"/>
+                    <path d="M9.5 6L4 17.5h5.5z" fill="#60cdff" stroke="#60cdff" stroke-width="1.2" stroke-linejoin="round"/>
+                    <path d="M14.5 6L20 17.5h-5.5z" fill="none" stroke="{color_hex}" stroke-width="1.4" stroke-linejoin="round"/>
+                </svg>"##
+            );
+        }
+        "rotate" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M18.5 8.5A7.5 7.5 0 1 0 19 15" fill="none" stroke="#60cdff" stroke-width="1.8" stroke-linecap="round"/>
+                    <path d="M18.5 3.5v5h-5" fill="none" stroke="#60cdff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                    <rect x="9" y="10" width="6" height="6" rx="1" fill="none" stroke="{color_hex}" stroke-width="1.4"/>
+                </svg>"##
+            );
+        }
+        "resize" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <rect x="3.5" y="4.5" width="17" height="15" rx="2" fill="none" stroke="{color_hex}" stroke-width="1.5"/>
+                    <path d="M8.5 15.5l7-7 M11 8.5h4.5V13" fill="none" stroke="#60cdff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>"##
+            );
+        }
+        "layers" => {
+            return format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M12 3.2L3.2 8.2 12 13.2 20.8 8.2z" fill="#60cdff" fill-opacity="0.22" stroke="#60cdff" stroke-width="1.6" stroke-linejoin="round"/>
+                    <path d="M3.6 12.6L12 17.4l8.4-4.8" fill="none" stroke="{color_hex}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M3.6 16.8L12 21.4l8.4-4.6" fill="none" stroke="{color_hex}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.78"/>
+                </svg>"##
+            );
+        }
+        "colors" => {
+            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <defs>
+                    <linearGradient id="g1" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="#ff4b6e"/>
+                        <stop offset="28%" stop-color="#ffd166"/>
+                        <stop offset="55%" stop-color="#06d6a0"/>
+                        <stop offset="80%" stop-color="#38bdf8"/>
+                        <stop offset="100%" stop-color="#a855f7"/>
+                    </linearGradient>
+                </defs>
+                <circle cx="11.5" cy="12.5" r="8.5" fill="url(#g1)"/>
+                <circle cx="11.5" cy="12.5" r="3.4" fill="#ffffff" fill-opacity="0.22"/>
+                <circle cx="18.2" cy="6.2" r="4.2" fill="#20232a"/>
+                <circle cx="18.2" cy="6.2" r="3.4" fill="#60cdff"/>
+                <path d="M18.2 4.4v3.6 M16.4 6.2h3.6" stroke="#111827" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>"##.to_string();
+        }
+        _ => {}
+    }
+
     let body: String = match key {
         "brush_round" | "brush" => {
             r#"<path d="M10 14L18 3q3-2 3 1l-8 12z"/><path d="M10 14q-6 1-6 7q8 1 9-5z" fill="currentColor"/>"#.into()
@@ -39,55 +171,35 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
         "heart" => {
             r#"<path d="M12 20.5C6.5 16.5 3 13 3 8.8A4.8 4.8 0 0 1 12 6.2a4.8 4.8 0 0 1 9 2.6c0 4.2-3.5 7.7-9 11.7z"/>"#.into()
         }
-        "lightning" => {
-            r#"<path d="M10 2h6l-3 7h6l-9 13 2-8H6z"/>"#.into()
-        }
-        "layers" => {
-            r#"<path d="M12 3L3 8l9 5 9-5z M3 13l9 5 9-5 M3 17.5l9 4.5 9-4.5"/>"#.into()
-        }
+        "lightning" => r#"<path d="M10 2h6l-3 7h6l-9 13 2-8H6z"/>"#.into(),
         "eye" => {
             r#"<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.6"/>"#.into()
         }
         "eye_off" => {
             r#"<path d="M3 3l18 18 M10.5 6.2A9.8 9.8 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3.4 3.8 M6.4 8.6A17 17 0 0 0 2 12s4 6 10 6a9.8 9.8 0 0 0 3.2-.5"/>"#.into()
         }
-        "magic_eraser" => {
-            r#"<path d="M3 15l8-8 7 7-6 6H7z M8 10l7 7 M13 20h8"/><path d="M18 3v4 M16 5h4 M21 8v2 M20 9h2"/>"#.into()
-        }
         "object_select" => {
             r#"<rect x="3" y="4" width="18" height="16" rx="2" stroke-dasharray="3 2.5"/><path d="M12 7l1.3 3.2L16.5 11.5l-3.2 1.3L12 16l-1.3-3.2-3.2-1.3 3.2-1.3z" fill="currentColor"/>"#.into()
         }
-        "background" => {
-            r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M4 17l6-7 5 5 4-4 M6 3v3 M3 6h3 M17 18l4 3 M21 18l-4 3"/>"#.into()
-        }
         "save" => {
-            r#"<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 3v6h8V3 M8 21v-7h8v7"/>"#.into()
+            r#"<rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 3v6h8V3 M8 21v-7h8v7"/>"#.into()
         }
-        "undo" => r#"<path d="M8 4L3 9l5 5 M3 9h9q9 0 9 10"/>"#.into(),
-        "redo" => r#"<path d="M16 4l5 5-5 5 M21 9h-9q-9 0-9 10"/>"#.into(),
+        "undo" => r#"<path d="M8 5L3 10l5 5 M3 10h9q8 0 8 9"/>"#.into(),
+        "redo" => r#"<path d="M16 5l5 5-5 5 M21 10h-9q-8 0-8 9"/>"#.into(),
         "new" | "document" => r#"<path d="M6 3h8l4 4v14H6z M14 3v5h4"/>"#.into(),
         "open" => r#"<path d="M3 7h7l3 3h8l-3 10H3z M3 7V4h7l3 3h7v3"/>"#.into(),
         "paste" => {
-            r#"<rect x="5" y="5" width="14" height="16" rx="1"/><rect x="9" y="3" width="6" height="4" rx="1"/>"#.into()
+            r#"<rect x="5" y="5" width="14" height="16" rx="1.5"/><rect x="9" y="3" width="6" height="4" rx="1"/>"#.into()
         }
-        "copy" => r#"<rect x="8" y="7" width="11" height="14" rx="1"/><path d="M15 7V3H4v14h4"/>"#.into(),
+        "copy" => r#"<rect x="8" y="7" width="11" height="14" rx="1.5"/><path d="M15 7V3H4v14h4"/>"#.into(),
         "cut" => {
             r#"<circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M7 14L18 3 M17 14L6 3"/>"#.into()
         }
         "select" => {
-            r#"<rect x="3" y="4" width="18" height="16" stroke-dasharray="3 2.5"/>"#.into()
+            r#"<rect x="3.5" y="4.5" width="17" height="15" rx="1.5" stroke-dasharray="3.2 2.4"/>"#.into()
         }
-        "crop" => r#"<path d="M7 3v14h14 M3 7h14v14 M4 20L20 4"/>"#.into(),
-        "resize" => r#"<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M8 16L16 8 M10 8h6v6"/>"#.into(),
-        "rotate" => r#"<path d="M6 8a8 8 0 1 1-1 9 M6 3v5H1"/>"#.into(),
-        "pencil" => r#"<path d="M4 16L16 4l4 4L8 20H4z M13 7l4 4"/>"#.into(),
-        "bucket" => {
-            r#"<path d="M4 13l9-9 8 8-9 9z M7 3l9 9 M3 14h17 M21 16q-4 5 0 5q4 0 0-5"/>"#.into()
-        }
-        "text" => r#"<path d="M5 19L12 4l7 15 M7.5 14h9"/>"#.into(),
-        "eraser" => r#"<path d="M3 14L13 4l8 8-9 9H9z M8 9l8 8 M12 21h10"/>"#.into(),
-        "picker" => r#"<path d="M5 15L15 5l4 4L9 19l-5 1z M13 4l7 7 M16 3l5 5"/>"#.into(),
-        "magnifier" => r#"<circle cx="10" cy="10" r="6"/><path d="M15 15l6 6"/>"#.into(),
+        "crop" => r#"<path d="M7 3v14h14 M3 7h14v14"/>"#.into(),
+        "text" => r#"<path d="M5.5 19.5L12 4.5l6.5 15 M7.8 14.5h8.4"/>"#.into(),
         "outline" => r#"<path d="M4 16L16 4l4 4L8 20H4z M13 7l4 4 M3 22h18"/>"#.into(),
         "fill" => r#"<path d="M4 13l9-9 8 8-9 9z M7 3l9 9 M3 14h17"/>"#.into(),
         "size" => {
@@ -96,6 +208,13 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
         "align_left" => r#"<path d="M3 5h18 M3 10h12 M3 15h16 M3 20h10"/>"#.into(),
         "align_center" => r#"<path d="M3 5h18 M6 10h12 M4 15h16 M7 20h10"/>"#.into(),
         "align_right" => r#"<path d="M3 5h18 M9 10h12 M5 15h16 M11 20h10"/>"#.into(),
+        "status_pos" => r#"<path d="M5 4l13 7-5.5 1.8L10.5 19z"/>"#.into(),
+        "status_dim" => r#"<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M8 16l8-8"/>"#.into(),
+        "status_file" => r#"<rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M8 8h8 M8 12h8 M8 16h5"/>"#.into(),
+        "fit_screen" => r#"<path d="M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5"/>"#.into(),
+        "settings" => {
+            r#"<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4 M12 18.8v2.4 M4.9 4.9l1.7 1.7 M17.4 17.4l1.7 1.7 M2.8 12h2.4 M18.8 12h2.4 M4.9 19.1l1.7-1.7 M17.4 6.6l1.7-1.7"/>"#.into()
+        }
         "line" => r#"<path d="M3 21L21 3"/>"#.into(),
         "curve" => r#"<path d="M2 17C8 0 14 24 22 7"/>"#.into(),
         "ellipse" => r#"<ellipse cx="12" cy="12" rx="10" ry="7"/>"#.into(),
@@ -108,9 +227,7 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
         "polygon" => r#"<path d="M3 19V7l8 3 3-7 7 16z"/>"#.into(),
         "speech" => r#"<path d="M3 4h18v13h-8l-6 5v-5H3z"/>"#.into(),
         "ovalspeech" => r#"<path d="M8 19C-2 15 1 3 12 3s14 12 4 16l-8 3z"/>"#.into(),
-        "cloud" => {
-            r#"<path d="M5 18C-1 15 2 9 6 9C5 2 15 1 17 7C24 5 25 16 20 18z"/>"#.into()
-        }
+        "cloud" => r#"<path d="M5 18C-1 15 2 9 6 9C5 2 15 1 17 7C24 5 25 16 20 18z"/>"#.into(),
         "arrow" | "arrowleft" | "arrowup" | "arrowdown" => {
             let deg = match key {
                 "arrowleft" => 180,
@@ -139,25 +256,15 @@ pub fn glyph_svg(key: &str, color_hex: &str) -> String {
             }
             format!(r#"<polygon points="{}"/>"#, pts.join(" "))
         }
-        "colors" => {
-            return r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="9" fill="none" stroke="#ed5575" stroke-width="4" stroke-dasharray="10 47" stroke-dashoffset="0"/>
-                <circle cx="12" cy="12" r="9" fill="none" stroke="#e7be51" stroke-width="4" stroke-dasharray="10 47" stroke-dashoffset="-9.4"/>
-                <circle cx="12" cy="12" r="9" fill="none" stroke="#68b977" stroke-width="4" stroke-dasharray="10 47" stroke-dashoffset="-18.8"/>
-                <circle cx="12" cy="12" r="9" fill="none" stroke="#55c3bc" stroke-width="4" stroke-dasharray="10 47" stroke-dashoffset="-28.2"/>
-                <circle cx="12" cy="12" r="9" fill="none" stroke="#727ee4" stroke-width="4" stroke-dasharray="10 47" stroke-dashoffset="-37.6"/>
-                <circle cx="12" cy="12" r="9" fill="none" stroke="#be7bdc" stroke-width="4" stroke-dasharray="10 47" stroke-dashoffset="-47.0"/>
-            </svg>"##.to_string();
-        }
         _ => r#"<circle cx="12" cy="12" r="8"/>"#.into(),
     };
 
     format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" color="{color_hex}" stroke="{color_hex}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" color="{color_hex}" stroke="{color_hex}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>"#
     )
 }
 
-/// Renders a symbolic SVG glyph to a `gdk::MemoryTexture` at the requested pixel size.
+/// Renders an SVG glyph to a `gdk::MemoryTexture` at the requested pixel size.
 pub fn glyph_texture(key: &str, size: u32, color_hex: &str) -> gdk::MemoryTexture {
     let svg = glyph_svg(key, color_hex);
     let mut pixmap = tiny_skia::Pixmap::new(size.max(1), size.max(1)).expect("valid icon size");
@@ -180,7 +287,91 @@ pub fn glyph_texture(key: &str, size: u32, color_hex: &str) -> gdk::MemoryTextur
     )
 }
 
-/// Renders a color swatch (with checkerboard underneath when transparent) as a `gdk::MemoryTexture`.
+/// Renders a crisp anti-aliased **circular** color swatch (matching Windows 11 MS Paint's Fluent palette).
+pub fn circle_swatch_texture(color: Rgba, size: u32) -> gdk::MemoryTexture {
+    let dim = size.max(8) as usize;
+    let mut data = vec![0u8; dim * dim * 4];
+    let center = (dim as f32 - 1.0) * 0.5;
+    let outer_r = dim as f32 * 0.5 - 0.5;
+    let inner_r = outer_r - 1.1;
+
+    for y in 0..dim {
+        let dy = y as f32 - center;
+        for x in 0..dim {
+            let dx = x as f32 - center;
+            let dist = dx.hypot(dy);
+            let cov = (outer_r - dist + 0.5).clamp(0.0, 1.0);
+            if cov <= 0.0 {
+                continue;
+            }
+            let bg = if ((x / 4) + (y / 4)) % 2 == 0 {
+                Rgba::rgb(0xe8, 0xe8, 0xe8)
+            } else {
+                Rgba::rgb(0xa4, 0xa4, 0xa4)
+            };
+            let fill = Rgba::blend_over(bg, color);
+            // Subtle crisp rim so black swatches stay visible on dark backgrounds and white on light
+            let border_mix = ((dist - inner_r).clamp(0.0, 1.0)) * 0.35;
+            let rim = 165.0f32;
+            let r = (fill.r as f32 * (1.0 - border_mix) + rim * border_mix).round() as u8;
+            let g = (fill.g as f32 * (1.0 - border_mix) + rim * border_mix).round() as u8;
+            let b = (fill.b as f32 * (1.0 - border_mix) + rim * border_mix).round() as u8;
+            let a = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+
+            let off = (y * dim + x) * 4;
+            data[off] = r;
+            data[off + 1] = g;
+            data[off + 2] = b;
+            data[off + 3] = a;
+        }
+    }
+    let bytes = glib::Bytes::from_owned(data);
+    gdk::MemoryTexture::new(
+        dim as i32,
+        dim as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &bytes,
+        dim * 4,
+    )
+}
+
+/// Renders an unused circular custom-color slot (hollow subtle ring, matching Windows 11 MS Paint).
+pub fn empty_circle_swatch_texture(size: u32) -> gdk::MemoryTexture {
+    let dim = size.max(8) as usize;
+    let mut data = vec![0u8; dim * dim * 4];
+    let center = (dim as f32 - 1.0) * 0.5;
+    let outer_r = dim as f32 * 0.5 - 0.8;
+    let inner_r = outer_r - 1.3;
+
+    for y in 0..dim {
+        let dy = y as f32 - center;
+        for x in 0..dim {
+            let dx = x as f32 - center;
+            let dist = dx.hypot(dy);
+            let outer_cov = (outer_r - dist + 0.5).clamp(0.0, 1.0);
+            let inner_cov = (dist - inner_r + 0.5).clamp(0.0, 1.0);
+            let ring = (outer_cov * inner_cov).clamp(0.0, 1.0);
+            if ring <= 0.0 {
+                continue;
+            }
+            let off = (y * dim + x) * 4;
+            data[off] = 150;
+            data[off + 1] = 158;
+            data[off + 2] = 172;
+            data[off + 3] = (ring * 135.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    let bytes = glib::Bytes::from_owned(data);
+    gdk::MemoryTexture::new(
+        dim as i32,
+        dim as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &bytes,
+        dim * 4,
+    )
+}
+
+/// Renders a rectangular color swatch (used by the custom Edit Colors dialog).
 pub fn swatch_texture(color: Rgba, width: u32, height: u32) -> gdk::MemoryTexture {
     let w = width.max(1) as usize;
     let h = height.max(1) as usize;
@@ -199,27 +390,6 @@ pub fn swatch_texture(color: Rgba, width: u32, height: u32) -> gdk::MemoryTextur
             data[off + 2] = blended.b;
             data[off + 3] = 255;
         }
-    }
-    let bytes = glib::Bytes::from_owned(data);
-    gdk::MemoryTexture::new(
-        width as i32,
-        height as i32,
-        gdk::MemoryFormat::R8g8b8a8,
-        &bytes,
-        w * 4,
-    )
-}
-
-/// Renders an unused custom palette slot as a subtle neutral tile (distinct from the Transparent swatch).
-pub fn empty_swatch_texture(width: u32, height: u32) -> gdk::MemoryTexture {
-    let w = width.max(1) as usize;
-    let h = height.max(1) as usize;
-    let mut data = vec![0u8; w * h * 4];
-    for px in data.chunks_exact_mut(4) {
-        px[0] = 128;
-        px[1] = 128;
-        px[2] = 128;
-        px[3] = 28;
     }
     let bytes = glib::Bytes::from_owned(data);
     gdk::MemoryTexture::new(

@@ -126,6 +126,7 @@ fn main() {
         .windows(2)
         .find(|w| w[0] == "--screenshot")
         .map(|w| PathBuf::from(&w[1]));
+    let screenshot_layers = args.iter().any(|a| a == "--screenshot-layers");
 
     let initial_file = args
         .iter()
@@ -146,8 +147,15 @@ fn main() {
     app.connect_activate(move |app| {
         let win = PaintAppWindow::build(app, initial_file.clone());
         if let Some(out_path) = screenshot_out.clone() {
+            if screenshot_layers {
+                win.workspace.state.borrow_mut().doc.add_layer(None);
+                win.workspace.state.borrow_mut().doc.dirty = false;
+                win.ribbon.layers_btn.set_active(true);
+                win.sync_ui_state();
+            }
+            let win_c = win.clone();
             let w = win.window.clone();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(650), move || {
+            glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
                 let paintable = gtk::WidgetPaintable::new(Some(&w));
                 let width = w.width().max(1);
                 let height = w.height().max(1);
@@ -161,6 +169,7 @@ fn main() {
                     let tex = renderer.render_texture(&node, Some(&bounds));
                     let _ = tex.save_to_png(&out_path);
                 }
+                win_c.workspace.state.borrow_mut().doc.dirty = false;
                 w.close();
             });
         }

@@ -1553,7 +1553,11 @@ impl CanvasWorkspace {
                     }
                 }
                 DragMode::TextRect => {
-                    let origin = ws_rel.sheet_origin();
+                    let origin = sheet_origin_for(
+                        &st,
+                        ws_rel.drawing_area.width(),
+                        ws_rel.drawing_area.height(),
+                    );
                     let start = st.start_doc;
                     let end = widget_to_doc(&st, origin, x, y);
                     drop(st);

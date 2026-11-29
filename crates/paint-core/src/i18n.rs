@@ -372,6 +372,13 @@ const PAIRS: &[(&str, &str)] = &[
     ("Limpar máscara", "Clear mask"),
     ("Espaço em cache:", "Cache size:"),
     ("Todos os modelos são executados 100% localmente neste computador.", "All models run 100% locally on this computer."),
+    // Windows 11 Fluent UI strings
+    ("Seleção", "Selection"),
+    ("Espelhar", "Flip"),
+    ("Configurações", "Settings"),
+    ("Ocultar camada", "Hide layer"),
+    ("Mostrar camada", "Show layer"),
+    ("Tamanho", "Size"),
 ];
 
 #[cfg(test)]

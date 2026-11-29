@@ -324,8 +324,8 @@ pub fn open_properties_dialog<F: Fn(u32, u32) + 'static>(
         let up = unit_px_per.clone();
         default_btn.connect_clicked(move |_| {
             let f = up.get();
-            ws.set_value(354.0 / f);
-            hs.set_value(408.0 / f);
+            ws.set_value(800.0 / f);
+            hs.set_value(500.0 / f);
         });
     }
     let sp = gtk::Box::new(gtk::Orientation::Horizontal, 0);

@@ -12,11 +12,8 @@ pub enum ThemeMode {
     Light,
 }
 
-fn default_true() -> bool {
-    true
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     pub width: i32,
     pub height: i32,
@@ -28,7 +25,6 @@ pub struct AppConfig {
     pub show_grid: bool,
     pub show_statusbar: bool,
     pub antialias: bool,
-    #[serde(default = "default_true")]
     pub center_canvas: bool,
 }
 
@@ -36,12 +32,12 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             width: 1280,
-            height: 760,
+            height: 780,
             maximized: false,
             theme: ThemeMode::System,
             open_directory: None,
             recent_files: Vec::new(),
-            show_rulers: true,
+            show_rulers: false,
             show_grid: false,
             show_statusbar: true,
             antialias: true,

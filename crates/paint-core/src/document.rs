@@ -200,7 +200,7 @@ pub struct Document {
 
 impl Default for Document {
     fn default() -> Self {
-        Self::new_blank(354, 408, Rgba::WHITE)
+        Self::new_blank(800, 500, Rgba::WHITE)
     }
 }
 

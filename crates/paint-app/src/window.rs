@@ -13,13 +13,13 @@ use crate::ai_dialogs::{
 };
 use crate::canvas_widget::CanvasWorkspace;
 use crate::color_dialog::open_color_dialog;
-use crate::config::AppConfig;
+use crate::config::{AppConfig, ThemeMode};
 use crate::cutout_dialog::open_cutout_dialog;
 use crate::dialogs;
 use crate::icons::glyph_texture;
 use crate::layers_panel::{LayersPanel, LayersPanelCallbacks};
 use crate::ribbon::{Ribbon, RibbonCallbacks};
-use crate::theme::{apply_theme_mode, is_dark_theme};
+use crate::theme::{apply_theme_mode, is_dark_theme, sync_fluent_palette};
 
 pub const APP_ID: &str = "io.github.DjaboDev.LinuxPaint";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -39,11 +39,18 @@ pub struct PaintAppWindow {
     pub status_bar: gtk::Box,
     pub dim_lbl: gtk::Label,
     pub pos_lbl: gtk::Label,
+    pub sel_group: gtk::Box,
+    pub sel_sep: gtk::Separator,
     pub sel_lbl: gtk::Label,
+    pub file_group: gtk::Box,
+    pub file_sep: gtk::Separator,
+    pub file_size_lbl: gtk::Label,
     pub zoom_lbl: gtk::Label,
     pub zoom_scale: gtk::Scale,
     pub file_pop: gtk::Popover,
     pub recent_box: gtk::Box,
+    pub rulers_chk: gtk::CheckButton,
+    pub grid_chk: gtk::CheckButton,
     header_icons: Vec<(gtk::Image, &'static str, u32)>,
     last_draw_tool: Cell<Tool>,
 }
@@ -55,97 +62,132 @@ impl PaintAppWindow {
 
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title(format!("{} — Linux Paint", tr("Untitled")))
-            .default_width(cfg.width.max(720))
-            .default_height(cfg.height.max(460))
+            .title(format!("{} - Linux Paint", tr("Untitled")))
+            .default_width(cfg.width.max(760))
+            .default_height(cfg.height.max(480))
             .build();
+        window.add_css_class("paint-window");
         if cfg.maximized {
             window.maximize();
         }
 
         let config = Rc::new(RefCell::new(cfg.clone()));
 
-        // Native GTK4 HeaderBar — respects GNOME, KDE, Hyprland/Omarchy decoration layout!
-        let header = gtk::HeaderBar::new();
-        header.set_show_title_buttons(true);
-
         let mut header_icons: Vec<(gtk::Image, &'static str, u32)> = Vec::new();
-        let make_hicon = |icons: &mut Vec<(gtk::Image, &'static str, u32)>, key: &'static str| {
-            let img = gtk::Image::from_paintable(Some(&glyph_texture(key, 18, "#eeeeec")));
-            img.set_pixel_size(18);
-            icons.push((img.clone(), key, 18));
+        let make_icon = |icons: &mut Vec<(gtk::Image, &'static str, u32)>,
+                         key: &'static str,
+                         size: u32| {
+            let img = gtk::Image::from_paintable(Some(&glyph_texture(key, size, "#e6eaf2")));
+            img.set_pixel_size(size as i32);
+            icons.push((img.clone(), key, size));
             img
         };
 
-        // File menu button
-        let file_btn = gtk::MenuButton::new();
-        file_btn.set_has_frame(false);
-        let file_inner = gtk::Box::new(gtk::Orientation::Horizontal, 5);
-        file_inner.append(&make_hicon(&mut header_icons, "document"));
-        file_inner.append(&gtk::Label::new(Some(&tr("File"))));
-        let file_arrow = gtk::Image::from_icon_name("pan-down-symbolic");
-        file_arrow.set_pixel_size(12);
-        file_arrow.set_opacity(0.75);
-        file_inner.append(&file_arrow);
-        file_btn.set_child(Some(&file_inner));
-        let file_pop = gtk::Popover::new();
-        let file_menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        file_menu_box.set_margin_top(6);
-        file_menu_box.set_margin_bottom(6);
-        file_menu_box.set_margin_start(6);
-        file_menu_box.set_margin_end(6);
+        // ======================= ROW 1: FLUENT TITLEBAR =======================
+        // Native GTK4 HeaderBar — left-aligned app icon + title, native OS window controls on right
+        let header = gtk::HeaderBar::new();
+        header.add_css_class("paint-headerbar");
+        header.set_show_title_buttons(true);
 
+        let title_brand = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        title_brand.set_valign(gtk::Align::Center);
+        let icon_bytes = glib::Bytes::from_static(include_bytes!("../../../assets/linux-paint.png"));
+        if let Ok(tex) = gdk::Texture::from_bytes(&icon_bytes) {
+            let app_ico = gtk::Image::from_paintable(Some(&tex));
+            app_ico.set_pixel_size(18);
+            title_brand.append(&app_ico);
+        }
+        let title_label = gtk::Label::new(Some(&format!("{} - Linux Paint", tr("Untitled"))));
+        title_label.add_css_class("paint-title-text");
+        title_brand.append(&title_label);
+        header.pack_start(&title_brand);
+
+        // Empty title widget keeps the app title left-aligned like Windows 11 MS Paint
+        let empty_center = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        header.set_title_widget(Some(&empty_center));
+
+        window.set_titlebar(Some(&header));
+
+        // ======================= ROW 2: FLUENT MENU BAR =======================
+        // File | Edit | View  |  Save  Undo  Redo          [Settings ⚙]
+        let menubar = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        menubar.add_css_class("paint-menubar");
+        menubar.set_vexpand(false);
+
+        let make_menu_btn = |label: &str| {
+            let btn = gtk::MenuButton::new();
+            btn.set_has_frame(false);
+            btn.add_css_class("paint-menu-btn");
+            btn.set_child(Some(&gtk::Label::new(Some(&tr(label)))));
+            let pop = gtk::Popover::new();
+            let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            menu_box.set_margin_top(6);
+            menu_box.set_margin_bottom(6);
+            menu_box.set_margin_start(6);
+            menu_box.set_margin_end(6);
+            menu_box.set_size_request(196, -1);
+            (btn, pop, menu_box)
+        };
+
+        let (file_btn, file_pop, file_menu_box) = make_menu_btn("File");
+        let (edit_btn, edit_pop, edit_menu_box) = make_menu_btn("Edit");
+        let (view_btn, view_pop, view_menu_box) = make_menu_btn("View");
         let recent_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
 
-        // Quick header actions: Save, Undo, Redo
+        let menubar_sep = gtk::Separator::new(gtk::Orientation::Vertical);
+        menubar_sep.set_margin_start(4);
+        menubar_sep.set_margin_end(4);
+        menubar_sep.set_margin_top(5);
+        menubar_sep.set_margin_bottom(5);
+
         let save_btn = gtk::Button::new();
         save_btn.add_css_class("flat");
+        save_btn.add_css_class("paint-quick-btn");
         save_btn.set_tooltip_text(Some(&tr("Save (Ctrl+S)")));
-        save_btn.set_child(Some(&make_hicon(&mut header_icons, "save")));
+        save_btn.set_child(Some(&make_icon(&mut header_icons, "save", 16)));
 
         let undo_btn = gtk::Button::new();
         undo_btn.add_css_class("flat");
+        undo_btn.add_css_class("paint-quick-btn");
         undo_btn.set_tooltip_text(Some(&tr("Undo (Ctrl+Z)")));
-        undo_btn.set_child(Some(&make_hicon(&mut header_icons, "undo")));
+        undo_btn.set_child(Some(&make_icon(&mut header_icons, "undo", 16)));
         undo_btn.set_sensitive(false);
 
         let redo_btn = gtk::Button::new();
         redo_btn.add_css_class("flat");
+        redo_btn.add_css_class("paint-quick-btn");
         redo_btn.set_tooltip_text(Some(&tr("Redo (Ctrl+Y)")));
-        redo_btn.set_child(Some(&make_hicon(&mut header_icons, "redo")));
+        redo_btn.set_child(Some(&make_icon(&mut header_icons, "redo", 16)));
         redo_btn.set_sensitive(false);
 
-        header.pack_start(&file_btn);
-        header.pack_start(&save_btn);
-        header.pack_start(&undo_btn);
-        header.pack_start(&redo_btn);
+        let menubar_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        menubar_spacer.set_hexpand(true);
 
-        let title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        title_box.set_valign(gtk::Align::Center);
-        let title_label = gtk::Label::new(Some(&tr("Untitled")));
-        title_label.add_css_class("title");
-        let sub_label = gtk::Label::new(Some("Linux Paint"));
-        sub_label.add_css_class("subtitle");
-        title_box.append(&title_label);
-        title_box.append(&sub_label);
-        header.set_title_widget(Some(&title_box));
+        // Far-right Settings gear button (Windows 11 Paint style)
+        let settings_btn = gtk::MenuButton::new();
+        settings_btn.set_has_frame(false);
+        settings_btn.add_css_class("paint-quick-btn");
+        settings_btn.set_tooltip_text(Some(&tr("Settings")));
+        settings_btn.set_child(Some(&make_icon(&mut header_icons, "settings", 16)));
+        let settings_pop = gtk::Popover::new();
+        let settings_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        settings_box.set_margin_top(8);
+        settings_box.set_margin_bottom(8);
+        settings_box.set_margin_start(10);
+        settings_box.set_margin_end(10);
+        settings_box.set_size_request(210, -1);
 
-        // Right hamburger menu button
-        let menu_btn = gtk::MenuButton::new();
-        menu_btn.set_has_frame(false);
-        menu_btn.set_icon_name("open-menu-symbolic");
-        menu_btn.set_tooltip_text(Some(&tr("Main menu")));
-        let main_pop = gtk::Popover::new();
-        let main_menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        main_menu_box.set_margin_top(6);
-        main_menu_box.set_margin_bottom(6);
-        main_menu_box.set_margin_start(6);
-        main_menu_box.set_margin_end(6);
-        header.pack_end(&menu_btn);
+        menubar.append(&file_btn);
+        menubar.append(&edit_btn);
+        menubar.append(&view_btn);
+        menubar.append(&menubar_sep);
+        menubar.append(&save_btn);
+        menubar.append(&undo_btn);
+        menubar.append(&redo_btn);
+        menubar.append(&menubar_spacer);
+        menubar.append(&settings_btn);
 
-        window.set_titlebar(Some(&header));
-
-        // Workspace + status bar
+        // Workspace + Windows 11-style Status Bar
         let workspace = CanvasWorkspace::new(cfg.show_rulers, cfg.center_canvas);
         {
             let mut st = workspace.state.borrow_mut();
@@ -153,40 +195,97 @@ impl PaintAppWindow {
             st.doc.antialias = cfg.antialias;
         }
 
-        let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let status_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         status_bar.add_css_class("statusbar");
         status_bar.set_vexpand(false);
         status_bar.set_visible(cfg.show_statusbar);
-        let dim_lbl = gtk::Label::new(Some("354 × 408 px"));
+
+        let pos_group = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        pos_group.set_valign(gtk::Align::Center);
+        pos_group.append(&make_icon(&mut header_icons, "status_pos", 14));
         let pos_lbl = gtk::Label::new(Some(""));
-        pos_lbl.set_width_chars(14);
+        pos_lbl.set_width_chars(12);
+        pos_lbl.set_xalign(0.0);
+        pos_group.append(&pos_lbl);
+
+        let sel_group = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        sel_group.set_valign(gtk::Align::Center);
+        sel_group.append(&make_icon(&mut header_icons, "select", 13));
         let sel_lbl = gtk::Label::new(Some(""));
+        sel_lbl.set_xalign(0.0);
+        sel_group.append(&sel_lbl);
+        sel_group.set_visible(false);
+
+        let dim_group = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        dim_group.set_valign(gtk::Align::Center);
+        dim_group.append(&make_icon(&mut header_icons, "status_dim", 14));
+        let dim_lbl = gtk::Label::new(Some("800 × 500 px"));
+        dim_lbl.set_xalign(0.0);
+        dim_group.append(&dim_lbl);
+
+        let file_group = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        file_group.set_valign(gtk::Align::Center);
+        file_group.append(&make_icon(&mut header_icons, "status_file", 14));
+        let file_size_lbl = gtk::Label::new(Some(""));
+        file_size_lbl.set_xalign(0.0);
+        file_group.append(&file_size_lbl);
+        file_group.set_visible(false);
+
         let sp = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         sp.set_hexpand(true);
+
         let zoom_lbl = gtk::Label::new(Some("100%"));
         zoom_lbl.set_width_chars(5);
+        zoom_lbl.set_xalign(1.0);
         let zoom_minus = gtk::Button::with_label("−");
         zoom_minus.add_css_class("flat");
-        let zoom_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 25.0, 800.0, 25.0);
-        zoom_scale.set_value(100.0);
-        zoom_scale.set_size_request(130, -1);
+        zoom_minus.add_css_class("ribbon-small-btn");
+        zoom_minus.set_focus_on_click(false);
+        // Piecewise-log scale centered at 100% (0.0 => 100%, -2.0 => 25%, 3.0 => 800%)
+        let zoom_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, -2.0, 3.0, 0.1);
+        zoom_scale.add_css_class("fluent-zoom-scale");
+        zoom_scale.set_draw_value(false);
+        zoom_scale.set_value(0.0);
+        zoom_scale.set_size_request(116, -1);
         let zoom_plus = gtk::Button::with_label("+");
         zoom_plus.add_css_class("flat");
+        zoom_plus.add_css_class("ribbon-small-btn");
+        zoom_plus.set_focus_on_click(false);
 
-        for w in [
-            dim_lbl.upcast_ref::<gtk::Widget>(),
-            pos_lbl.upcast_ref(),
-            sel_lbl.upcast_ref(),
-            sp.upcast_ref(),
-            zoom_lbl.upcast_ref(),
-            zoom_minus.upcast_ref(),
-            zoom_scale.upcast_ref(),
-            zoom_plus.upcast_ref(),
-        ] {
-            status_bar.append(w);
-        }
+        let fit_btn = gtk::Button::new();
+        fit_btn.add_css_class("flat");
+        fit_btn.add_css_class("ribbon-small-btn");
+        fit_btn.set_focus_on_click(false);
+        fit_btn.set_tooltip_text(Some(&tr("Fit to window")));
+        fit_btn.set_child(Some(&make_icon(&mut header_icons, "fit_screen", 15)));
 
-        // Deferred self-reference cell so callbacks inside Ribbon can reach `PaintAppWindow`
+        let make_sb_sep = || {
+            let s = gtk::Separator::new(gtk::Orientation::Vertical);
+            s.set_margin_top(4);
+            s.set_margin_bottom(4);
+            s
+        };
+
+        let sel_sep = make_sb_sep();
+        sel_sep.set_visible(false);
+        let file_sep = make_sb_sep();
+        file_sep.set_visible(false);
+
+        status_bar.append(&pos_group);
+        status_bar.append(&make_sb_sep());
+        status_bar.append(&dim_group);
+        status_bar.append(&sel_sep);
+        status_bar.append(&sel_group);
+        status_bar.append(&file_sep);
+        status_bar.append(&file_group);
+        status_bar.append(&sp);
+        status_bar.append(&zoom_lbl);
+        status_bar.append(&zoom_minus);
+        status_bar.append(&zoom_scale);
+        status_bar.append(&zoom_plus);
+        status_bar.append(&fit_btn);
+
+        // Deferred self-reference cell so callbacks inside Ribbon & menus can reach `PaintAppWindow`
         let this_cell: Rc<RefCell<Option<Rc<Self>>>> = Rc::new(RefCell::new(None));
 
         let dispatch_action: Rc<dyn Fn(&'static str)> = {
@@ -198,281 +297,209 @@ impl PaintAppWindow {
             })
         };
 
-        let ribbon = Rc::new(Ribbon::new(
-            RibbonCallbacks {
-                on_tool: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |tool| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.set_tool(tool, true);
-                        }
-                    })
-                },
-                on_brush_style: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |style| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.workspace.state.borrow_mut().doc.brush_style = style;
-                            me.set_tool(Tool::Brush, true);
-                        }
-                    })
-                },
-                on_eraser_shape: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |shape| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.workspace.state.borrow_mut().doc.eraser_shape = shape;
-                            me.set_tool(Tool::Eraser, true);
-                        }
-                    })
-                },
-                on_width: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |w| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.set_width(w);
-                        }
-                    })
-                },
-                on_hardness: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |h| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            let refresh = {
-                                let mut st = me.workspace.state.borrow_mut();
-                                st.doc.set_hardness(h);
-                                if st.doc.has_active_shape() {
-                                    st.doc.refresh_active_shape();
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if refresh {
-                                me.workspace.redraw();
+        let ribbon = Rc::new(Ribbon::new(RibbonCallbacks {
+            on_tool: {
+                let tc = this_cell.clone();
+                Rc::new(move |tool| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.set_tool(tool, true);
+                    }
+                })
+            },
+            on_brush_style: {
+                let tc = this_cell.clone();
+                Rc::new(move |style| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.workspace.state.borrow_mut().doc.brush_style = style;
+                        me.set_tool(Tool::Brush, true);
+                    }
+                })
+            },
+            on_eraser_shape: {
+                let tc = this_cell.clone();
+                Rc::new(move |shape| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.workspace.state.borrow_mut().doc.eraser_shape = shape;
+                        me.set_tool(Tool::Eraser, true);
+                    }
+                })
+            },
+            on_width: {
+                let tc = this_cell.clone();
+                Rc::new(move |w| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.set_width(w);
+                    }
+                })
+            },
+            on_hardness: {
+                let tc = this_cell.clone();
+                Rc::new(move |h| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        let refresh = {
+                            let mut st = me.workspace.state.borrow_mut();
+                            st.doc.set_hardness(h);
+                            if st.doc.has_active_shape() {
+                                st.doc.refresh_active_shape();
+                                true
+                            } else {
+                                false
                             }
-                        }
-                    })
-                },
-                on_opacity: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |o| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            let refresh = {
-                                let mut st = me.workspace.state.borrow_mut();
-                                st.doc.set_opacity(o);
-                                if st.doc.has_active_shape() {
-                                    st.doc.refresh_active_shape();
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if refresh {
-                                me.workspace.redraw();
-                            }
-                        }
-                    })
-                },
-                on_outline: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |style| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            let refresh = {
-                                let mut st = me.workspace.state.borrow_mut();
-                                st.doc.outline_style = style;
-                                if st.doc.has_active_shape() {
-                                    st.doc.refresh_active_shape();
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if refresh {
-                                me.workspace.redraw();
-                            }
-                        }
-                    })
-                },
-                on_fill: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |style| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            let refresh = {
-                                let mut st = me.workspace.state.borrow_mut();
-                                if st.doc.tool == Tool::Bucket {
-                                    st.doc.bucket_fill = style.is_filled();
-                                } else {
-                                    st.doc.fill_style = style;
-                                }
-                                if st.doc.has_active_shape() {
-                                    st.doc.refresh_active_shape();
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if refresh {
-                                me.workspace.redraw();
-                            }
-                        }
-                    })
-                },
-                on_color: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |color, secondary| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.set_color(color, secondary);
-                        }
-                    })
-                },
-                on_edit_color: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |secondary| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.choose_color_dialog(secondary);
-                        }
-                    })
-                },
-                on_action: dispatch_action.clone(),
-                on_select_mode: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |mode| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.workspace.state.borrow_mut().doc.selection_mode = mode;
-                            me.set_tool(Tool::Select, true);
-                        }
-                    })
-                },
-                on_transparent_sel: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |on| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.workspace.state.borrow_mut().doc.transparent_selection = on;
+                        };
+                        if refresh {
                             me.workspace.redraw();
                         }
-                    })
-                },
-                on_rulers: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |show| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.workspace.set_rulers_visible(show);
-                            me.config.borrow_mut().show_rulers = show;
-                        }
-                    })
-                },
-                on_grid: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |show| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.workspace.state.borrow_mut().show_grid = show;
-                            me.config.borrow_mut().show_grid = show;
-                            me.workspace.queue_overlay_redraw();
-                        }
-                    })
-                },
-                on_statusbar: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |show| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.status_bar.set_visible(show);
-                            me.config.borrow_mut().show_statusbar = show;
-                        }
-                    })
-                },
-                on_center_canvas: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |center| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.workspace.set_center_canvas(center);
-                            me.config.borrow_mut().center_canvas = center;
-                            me.config.borrow().save();
-                        }
-                    })
-                },
-                on_antialias: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |on| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            let refresh = {
-                                let mut st = me.workspace.state.borrow_mut();
-                                st.doc.antialias = on;
-                                if st.doc.has_active_shape() {
-                                    st.doc.refresh_active_shape();
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            me.config.borrow_mut().antialias = on;
-                            if refresh {
-                                me.workspace.redraw();
-                            }
-                        }
-                    })
-                },
-                on_theme: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |mode| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            apply_theme_mode(mode);
-                            me.config.borrow_mut().theme = mode;
-                            me.config.borrow().save();
-                            let me_ref = me.clone();
-                            glib::idle_add_local_once(move || {
-                                me_ref.refresh_all_icons();
-                            });
-                        }
-                    })
-                },
-                on_layers_toggled: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |open| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.layers_panel.set_visible_panel(open);
-                            if open {
-                                me.layers_panel.sync(&me.workspace.state.borrow().doc);
-                            }
-                        }
-                    })
-                },
-                on_text_style_changed: {
-                    let tc = this_cell.clone();
-                    Rc::new(move |style| {
-                        if let Some(me) = tc.borrow().as_ref().cloned() {
-                            me.workspace.state.borrow_mut().text_style = style;
-                            me.workspace.apply_text_widget_style();
-                            if me.workspace.state.borrow().active_text.is_some() {
-                                me.workspace.text_view.grab_focus();
-                            }
-                        }
-                    })
-                },
+                    }
+                })
             },
-            cfg.show_rulers,
-            cfg.show_grid,
-            cfg.show_statusbar,
-            cfg.center_canvas,
-            cfg.antialias,
-            cfg.theme,
-        ));
+            on_opacity: {
+                let tc = this_cell.clone();
+                Rc::new(move |o| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        let refresh = {
+                            let mut st = me.workspace.state.borrow_mut();
+                            st.doc.set_opacity(o);
+                            if st.doc.has_active_shape() {
+                                st.doc.refresh_active_shape();
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if refresh {
+                            me.workspace.redraw();
+                        }
+                    }
+                })
+            },
+            on_outline: {
+                let tc = this_cell.clone();
+                Rc::new(move |style| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        let refresh = {
+                            let mut st = me.workspace.state.borrow_mut();
+                            st.doc.outline_style = style;
+                            if st.doc.has_active_shape() {
+                                st.doc.refresh_active_shape();
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if refresh {
+                            me.workspace.redraw();
+                        }
+                    }
+                })
+            },
+            on_fill: {
+                let tc = this_cell.clone();
+                Rc::new(move |style| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        let refresh = {
+                            let mut st = me.workspace.state.borrow_mut();
+                            if st.doc.tool == Tool::Bucket {
+                                st.doc.bucket_fill = style.is_filled();
+                            } else {
+                                st.doc.fill_style = style;
+                            }
+                            if st.doc.has_active_shape() {
+                                st.doc.refresh_active_shape();
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if refresh {
+                            me.workspace.redraw();
+                        }
+                    }
+                })
+            },
+            on_color: {
+                let tc = this_cell.clone();
+                Rc::new(move |color, secondary| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.set_color(color, secondary);
+                    }
+                })
+            },
+            on_edit_color: {
+                let tc = this_cell.clone();
+                Rc::new(move |secondary| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.choose_color_dialog(secondary);
+                    }
+                })
+            },
+            on_action: dispatch_action.clone(),
+            on_select_mode: {
+                let tc = this_cell.clone();
+                Rc::new(move |mode| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.workspace.state.borrow_mut().doc.selection_mode = mode;
+                        me.set_tool(Tool::Select, true);
+                    }
+                })
+            },
+            on_transparent_sel: {
+                let tc = this_cell.clone();
+                Rc::new(move |on| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.workspace.state.borrow_mut().doc.transparent_selection = on;
+                        me.workspace.redraw();
+                    }
+                })
+            },
+            on_layers_toggled: {
+                let tc = this_cell.clone();
+                Rc::new(move |open| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.layers_panel.set_visible_panel(open);
+                        if open {
+                            me.layers_panel.sync(&me.workspace.state.borrow().doc);
+                        }
+                    }
+                })
+            },
+            on_text_style_changed: {
+                let tc = this_cell.clone();
+                Rc::new(move |style| {
+                    if let Some(me) = tc.borrow().as_ref().cloned() {
+                        me.workspace.state.borrow_mut().text_style = style;
+                        me.workspace.apply_text_widget_style();
+                        if me.workspace.state.borrow().active_text.is_some() {
+                            me.workspace.text_view.grab_focus();
+                        }
+                    }
+                })
+            },
+        }));
 
         // Sync initial font family with the ribbon's sans-serif default
         workspace.state.borrow_mut().text_style.family = ribbon.default_font.clone();
 
-        // Populate File popover menu
+        // Helper for menu entries with optional shortcut hint
         let add_menu_btn = |container: &gtk::Box,
                             label: &str,
+                            shortcut: Option<&str>,
                             act: &'static str,
                             pop: &gtk::Popover,
                             disp: &Rc<dyn Fn(&'static str)>| {
-            let b = gtk::Button::with_label(&tr(label));
+            let b = gtk::Button::new();
             b.add_css_class("flat");
             b.set_halign(gtk::Align::Fill);
-            if let Some(lbl) = b.child().and_downcast::<gtk::Label>() {
-                lbl.set_xalign(0.0);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let l = gtk::Label::new(Some(&tr(label)));
+            l.set_xalign(0.0);
+            l.set_hexpand(true);
+            row.append(&l);
+            if let Some(sc) = shortcut {
+                let s = gtk::Label::new(Some(sc));
+                s.add_css_class("dim-label");
+                row.append(&s);
             }
+            b.set_child(Some(&row));
             let d = disp.clone();
             let p = pop.clone();
             b.connect_clicked(move |_| {
@@ -482,15 +509,13 @@ impl PaintAppWindow {
             container.append(&b);
         };
 
-        for (lbl, act) in [
-            ("New", "new"),
-            ("New (Transparent)", "new_transparent"),
-            ("Open…", "open"),
-            ("Save", "save"),
-            ("Save as…", "save_as"),
-            ("Print…", "print"),
+        // ---- Populate File Menu ----
+        for (lbl, sc, act) in [
+            ("New", Some("Ctrl+N"), "new"),
+            ("New (Transparent)", Some("Ctrl+Shift+N"), "new_transparent"),
+            ("Open…", Some("Ctrl+O"), "open"),
         ] {
-            add_menu_btn(&file_menu_box, lbl, act, &file_pop, &dispatch_action);
+            add_menu_btn(&file_menu_box, lbl, sc, act, &file_pop, &dispatch_action);
         }
         file_menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let rec_lbl = gtk::Label::new(Some(&tr("Recent pictures")));
@@ -499,26 +524,209 @@ impl PaintAppWindow {
         file_menu_box.append(&rec_lbl);
         file_menu_box.append(&recent_box);
         file_menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        add_menu_btn(&file_menu_box, "Quit", "quit", &file_pop, &dispatch_action);
+        for (lbl, sc, act) in [
+            ("Save", Some("Ctrl+S"), "save"),
+            ("Save as…", Some("Ctrl+Shift+S"), "save_as"),
+            ("Print…", Some("Ctrl+P"), "print"),
+            ("Properties…", Some("Ctrl+E"), "canvas_size"),
+        ] {
+            add_menu_btn(&file_menu_box, lbl, sc, act, &file_pop, &dispatch_action);
+        }
+        file_menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        add_menu_btn(&file_menu_box, "Quit", Some("Ctrl+Q"), "quit", &file_pop, &dispatch_action);
         file_pop.set_child(Some(&file_menu_box));
         file_btn.set_popover(Some(&file_pop));
 
-        // Populate Main hamburger menu
-        for (lbl, act) in [
-            ("Resize…", "resize"),
-            ("Properties…", "canvas_size"),
-            ("Clear image", "clear"),
-            ("Clear to transparent", "clear_transparent"),
-            ("Local AI models…", "ai_models"),
-            ("Keyboard shortcuts…", "shortcuts"),
-            ("About Linux Paint", "about"),
+        // ---- Populate Edit Menu ----
+        for (lbl, sc, act) in [
+            ("Undo", Some("Ctrl+Z"), "undo"),
+            ("Redo", Some("Ctrl+Y"), "redo"),
         ] {
-            add_menu_btn(&main_menu_box, lbl, act, &main_pop, &dispatch_action);
+            add_menu_btn(&edit_menu_box, lbl, sc, act, &edit_pop, &dispatch_action);
         }
-        main_pop.set_child(Some(&main_menu_box));
-        menu_btn.set_popover(Some(&main_pop));
+        edit_menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        for (lbl, sc, act) in [
+            ("Cut", Some("Ctrl+X"), "cut"),
+            ("Copy", Some("Ctrl+C"), "copy"),
+            ("Paste", Some("Ctrl+V"), "paste"),
+            ("Paste from…", None, "paste_from"),
+        ] {
+            add_menu_btn(&edit_menu_box, lbl, sc, act, &edit_pop, &dispatch_action);
+        }
+        edit_menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        for (lbl, sc, act) in [
+            ("Select all", Some("Ctrl+A"), "select_all"),
+            ("Invert selection", None, "invert_selection"),
+            ("Delete", Some("Del"), "delete"),
+        ] {
+            add_menu_btn(&edit_menu_box, lbl, sc, act, &edit_pop, &dispatch_action);
+        }
+        edit_menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        for (lbl, sc, act) in [
+            ("Invert colors", Some("Ctrl+Shift+I"), "invert"),
+            ("Clear image", None, "clear"),
+            ("Clear to transparent", None, "clear_transparent"),
+        ] {
+            add_menu_btn(&edit_menu_box, lbl, sc, act, &edit_pop, &dispatch_action);
+        }
+        edit_pop.set_child(Some(&edit_menu_box));
+        edit_btn.set_popover(Some(&edit_pop));
 
-        // Collapsible right-hand Layers panel
+        // ---- Populate View Menu ----
+        for (lbl, sc, act) in [
+            ("Zoom in", Some("Ctrl++"), "zoom_in"),
+            ("Zoom out", Some("Ctrl+-"), "zoom_out"),
+            ("100%", Some("Ctrl+0"), "actual_size"),
+            ("Fit to window", Some("Ctrl+1"), "fit"),
+        ] {
+            add_menu_btn(&view_menu_box, lbl, sc, act, &view_pop, &dispatch_action);
+        }
+        view_menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+        let rulers_chk = gtk::CheckButton::with_label(&tr("Rulers"));
+        rulers_chk.set_active(cfg.show_rulers);
+        {
+            let tc = this_cell.clone();
+            rulers_chk.connect_toggled(move |b| {
+                if let Some(me) = tc.borrow().as_ref().cloned() {
+                    let show = b.is_active();
+                    me.workspace.set_rulers_visible(show);
+                    me.config.borrow_mut().show_rulers = show;
+                }
+            });
+        }
+        let grid_chk = gtk::CheckButton::with_label(&tr("Gridlines"));
+        grid_chk.set_active(cfg.show_grid);
+        {
+            let tc = this_cell.clone();
+            grid_chk.connect_toggled(move |b| {
+                if let Some(me) = tc.borrow().as_ref().cloned() {
+                    let show = b.is_active();
+                    me.workspace.state.borrow_mut().show_grid = show;
+                    me.config.borrow_mut().show_grid = show;
+                    me.workspace.queue_overlay_redraw();
+                }
+            });
+        }
+        let status_chk = gtk::CheckButton::with_label(&tr("Status bar"));
+        status_chk.set_active(cfg.show_statusbar);
+        {
+            let tc = this_cell.clone();
+            status_chk.connect_toggled(move |b| {
+                if let Some(me) = tc.borrow().as_ref().cloned() {
+                    let show = b.is_active();
+                    me.status_bar.set_visible(show);
+                    me.config.borrow_mut().show_statusbar = show;
+                }
+            });
+        }
+        let center_chk = gtk::CheckButton::with_label(&tr("Center canvas"));
+        center_chk.set_active(cfg.center_canvas);
+        {
+            let tc = this_cell.clone();
+            center_chk.connect_toggled(move |b| {
+                if let Some(me) = tc.borrow().as_ref().cloned() {
+                    let center = b.is_active();
+                    me.workspace.set_center_canvas(center);
+                    me.config.borrow_mut().center_canvas = center;
+                    me.config.borrow().save();
+                }
+            });
+        }
+        let aa_chk = gtk::CheckButton::with_label(&tr("Smooth edges"));
+        aa_chk.set_active(cfg.antialias);
+        {
+            let tc = this_cell.clone();
+            aa_chk.connect_toggled(move |b| {
+                if let Some(me) = tc.borrow().as_ref().cloned() {
+                    let on = b.is_active();
+                    let refresh = {
+                        let mut st = me.workspace.state.borrow_mut();
+                        st.doc.antialias = on;
+                        if st.doc.has_active_shape() {
+                            st.doc.refresh_active_shape();
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    me.config.borrow_mut().antialias = on;
+                    if refresh {
+                        me.workspace.redraw();
+                    }
+                }
+            });
+        }
+        for chk in [&rulers_chk, &grid_chk, &status_chk, &center_chk, &aa_chk] {
+            chk.set_margin_start(4);
+            chk.set_margin_end(4);
+            view_menu_box.append(chk);
+        }
+        view_menu_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        add_menu_btn(
+            &view_menu_box,
+            "Full screen",
+            Some("F11"),
+            "fullscreen",
+            &view_pop,
+            &dispatch_action,
+        );
+        view_pop.set_child(Some(&view_menu_box));
+        view_btn.set_popover(Some(&view_pop));
+
+        // ---- Populate Settings (⚙) Menu ----
+        let theme_lbl = gtk::Label::new(Some(&tr("Theme")));
+        theme_lbl.set_xalign(0.0);
+        theme_lbl.add_css_class("dim-label");
+        settings_box.append(&theme_lbl);
+
+        let theme_labels = [tr("System theme"), tr("Dark mode"), tr("Light mode")];
+        let theme_refs: Vec<&str> = theme_labels.iter().map(|s| s.as_str()).collect();
+        let theme_drop = gtk::DropDown::from_strings(&theme_refs);
+        theme_drop.set_selected(match cfg.theme {
+            ThemeMode::System => 0,
+            ThemeMode::Dark => 1,
+            ThemeMode::Light => 2,
+        });
+        {
+            let tc = this_cell.clone();
+            theme_drop.connect_selected_notify(move |dd| {
+                let mode = match dd.selected() {
+                    1 => ThemeMode::Dark,
+                    2 => ThemeMode::Light,
+                    _ => ThemeMode::System,
+                };
+                if let Some(me) = tc.borrow().as_ref().cloned() {
+                    apply_theme_mode(mode);
+                    me.config.borrow_mut().theme = mode;
+                    me.config.borrow().save();
+                    let me_ref = me.clone();
+                    glib::idle_add_local_once(move || {
+                        me_ref.refresh_all_icons();
+                    });
+                }
+            });
+        }
+        settings_box.append(&theme_drop);
+        settings_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        for (lbl, sc, act) in [
+            ("Local AI models…", None, "ai_models"),
+            ("Keyboard shortcuts…", Some("Ctrl+/"), "shortcuts"),
+            ("About Linux Paint", None, "about"),
+        ] {
+            add_menu_btn(
+                &settings_box,
+                lbl,
+                sc,
+                act,
+                &settings_pop,
+                &dispatch_action,
+            );
+        }
+        settings_pop.set_child(Some(&settings_box));
+        settings_btn.set_popover(Some(&settings_pop));
+
+        // Floating right-hand Layers card (Windows 11 MS Paint overlay style)
         let layers_panel = Rc::new(LayersPanel::new(LayersPanelCallbacks {
             on_select: {
                 let tc = this_cell.clone();
@@ -663,26 +871,21 @@ impl PaintAppWindow {
                     }
                 })
             },
-            on_close: {
-                let tc = this_cell.clone();
-                Rc::new(move || {
-                    if let Some(me) = tc.borrow().as_ref().cloned() {
-                        me.ribbon.layers_btn.set_active(false);
-                    }
-                })
-            },
         }));
 
-        // Main vertical layout (ribbon + horizontal split [canvas | collapsible layers panel] + status bar)
-        let center_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        center_row.set_hexpand(true);
-        center_row.set_vexpand(true);
-        center_row.append(&workspace.root);
-        center_row.append(&layers_panel.revealer);
+        // Main vertical layout:
+        // Menu Bar -> Fluent Single-Row Toolbar -> Workspace Overlay (+ floating Layers card) -> Status Bar
+        let workspace_overlay = gtk::Overlay::new();
+        workspace_overlay.set_hexpand(true);
+        workspace_overlay.set_vexpand(true);
+        workspace_overlay.set_child(Some(&workspace.root));
+        workspace_overlay.add_overlay(&layers_panel.container);
+        workspace_overlay.set_measure_overlay(&layers_panel.container, false);
 
         let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        main_box.append(&menubar);
         main_box.append(&ribbon.root);
-        main_box.append(&center_row);
+        main_box.append(&workspace_overlay);
         main_box.append(&status_bar);
         window.set_child(Some(&main_box));
 
@@ -698,17 +901,24 @@ impl PaintAppWindow {
             status_bar,
             dim_lbl,
             pos_lbl,
+            sel_group,
+            sel_sep,
             sel_lbl,
+            file_group,
+            file_sep,
+            file_size_lbl,
             zoom_lbl,
             zoom_scale: zoom_scale.clone(),
             file_pop: file_pop.clone(),
             recent_box,
+            rulers_chk,
+            grid_chk,
             header_icons,
             last_draw_tool: Cell::new(Tool::Brush),
         });
         *this_cell.borrow_mut() = Some(me.clone());
 
-        // Header buttons
+        // Quick-access buttons
         {
             let m = me.clone();
             save_btn.connect_clicked(move |_| m.handle_action("save"));
@@ -720,6 +930,10 @@ impl PaintAppWindow {
         {
             let m = me.clone();
             redo_btn.connect_clicked(move |_| m.handle_action("redo"));
+        }
+        {
+            let m = me.clone();
+            fit_btn.connect_clicked(move |_| m.handle_action("fit"));
         }
 
         // Statusbar zoom controls
@@ -743,7 +957,8 @@ impl PaintAppWindow {
             let g = zoom_guard.clone();
             zoom_scale.connect_value_changed(move |sc| {
                 if !g.get() {
-                    m.workspace.set_zoom_percent(sc.value().round() as i32);
+                    let pct = (100.0 * 2.0f64.powf(sc.value())).round().clamp(25.0, 800.0) as i32;
+                    m.workspace.set_zoom_percent(pct);
                 }
             });
         }
@@ -777,7 +992,10 @@ impl PaintAppWindow {
                         })
                         .unwrap_or_default()
                 };
+                let has_sel = !sel_text.is_empty();
                 m.sel_lbl.set_text(&sel_text);
+                m.sel_group.set_visible(has_sel);
+                m.sel_sep.set_visible(has_sel);
             });
         }
         {
@@ -785,7 +1003,8 @@ impl PaintAppWindow {
             let g = zoom_guard.clone();
             workspace.connect_zoom(move |pct| {
                 g.set(true);
-                m.zoom_scale.set_value(pct as f64);
+                let slider_v = ((pct as f64) / 100.0).log2().clamp(-2.0, 3.0);
+                m.zoom_scale.set_value(slider_v);
                 m.zoom_lbl.set_text(&format!("{pct}%"));
                 g.set(false);
             });
@@ -861,16 +1080,23 @@ impl PaintAppWindow {
             me.load_path(&p);
         }
         window.present();
+        me.workspace.drawing_area.grab_focus();
         me
     }
 
     pub fn refresh_all_icons(&self) {
-        let dark = is_dark_theme(&self.window);
-        let color = if dark { "#eeeeec" } else { "#2e3436" };
+        let dark = match self.config.borrow().theme {
+            ThemeMode::Dark => true,
+            ThemeMode::Light => false,
+            ThemeMode::System => is_dark_theme(&self.window),
+        };
+        sync_fluent_palette(dark);
+        let color = if dark { "#e6eaf2" } else { "#242933" };
         for (img, key, size) in &self.header_icons {
             img.set_paintable(Some(&glyph_texture(key, *size, color)));
         }
         self.ribbon.refresh_icons();
+        self.layers_panel.sync(&self.workspace.state.borrow().doc);
         self.workspace.queue_overlay_redraw();
     }
 
@@ -888,7 +1114,7 @@ impl PaintAppWindow {
     }
 
     pub fn sync_ui_state(&self) {
-        let (title, dirty, w, h, can_undo, can_redo, tool, brush, has_sel, pri, sec) = {
+        let (title, dirty, w, h, can_undo, can_redo, tool, brush, has_sel, sel_text, file_sz, pri, sec) = {
             let st = self.workspace.state.borrow();
             let d = &st.doc;
             let name = d
@@ -898,6 +1124,24 @@ impl PaintAppWindow {
                 .and_then(|n| n.to_str())
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| tr("Untitled"));
+            let sel_txt = d
+                .selection
+                .as_ref()
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{} × {} px", s.bounds.w, s.bounds.h))
+                .or_else(|| {
+                    d.active_shape
+                        .as_ref()
+                        .map(|sh| sh.bounds())
+                        .map(|b| format!("{} × {} px", b.w, b.h))
+                })
+                .unwrap_or_default();
+            let fsz = d
+                .path
+                .as_ref()
+                .and_then(|p| std::fs::metadata(p).ok())
+                .map(|m| paint_cutout::format_bytes(m.len()))
+                .unwrap_or_default();
             (
                 name,
                 d.dirty,
@@ -908,15 +1152,26 @@ impl PaintAppWindow {
                 d.tool,
                 d.brush_style,
                 d.has_selection(),
+                sel_txt,
+                fsz,
                 d.primary,
                 d.secondary,
             )
         };
         let star = if dirty { " *" } else { "" };
-        self.title_label.set_text(&format!("{title}{star}"));
+        self.title_label
+            .set_text(&format!("{title}{star} - Linux Paint"));
         self.window
-            .set_title(Some(&format!("{title}{star} — Linux Paint")));
+            .set_title(Some(&format!("{title}{star} - Linux Paint")));
         self.dim_lbl.set_text(&format!("{w} × {h} px"));
+        let show_sel = !sel_text.is_empty();
+        self.sel_lbl.set_text(&sel_text);
+        self.sel_group.set_visible(show_sel);
+        self.sel_sep.set_visible(show_sel);
+        let show_file = !file_sz.is_empty();
+        self.file_size_lbl.set_text(&file_sz);
+        self.file_group.set_visible(show_file);
+        self.file_sep.set_visible(show_file);
         self.undo_btn.set_sensitive(can_undo);
         self.redo_btn.set_sensitive(can_redo);
         self.ribbon.sync_tool(tool, brush, has_sel);
@@ -988,7 +1243,8 @@ impl PaintAppWindow {
             "new" => self.confirm_unsaved_then(|me| {
                 me.workspace.cancel_text();
                 let mut st = me.workspace.state.borrow_mut();
-                st.doc.set_image(ImageBuffer::blank(354, 408, Rgba::WHITE), false);
+                st.doc
+                    .set_image(ImageBuffer::blank(800, 500, Rgba::WHITE), false);
                 st.doc.path = None;
                 st.doc.dirty = false;
                 drop(st);
@@ -999,7 +1255,7 @@ impl PaintAppWindow {
                 me.workspace.cancel_text();
                 let mut st = me.workspace.state.borrow_mut();
                 st.doc
-                    .set_image(ImageBuffer::blank(354, 408, Rgba::TRANSPARENT), false);
+                    .set_image(ImageBuffer::blank(800, 500, Rgba::TRANSPARENT), false);
                 st.doc.path = None;
                 st.doc.dirty = false;
                 drop(st);
@@ -1220,6 +1476,13 @@ impl PaintAppWindow {
                 let open = !self.ribbon.layers_btn.is_active();
                 self.ribbon.layers_btn.set_active(open);
             }
+            "fullscreen" => {
+                if self.window.is_fullscreen() {
+                    self.window.unfullscreen();
+                } else {
+                    self.window.fullscreen();
+                }
+            }
             "shortcuts" => self.show_shortcuts_dialog(),
             "about" => self.show_about_dialog(),
             _ => {}
@@ -1340,14 +1603,14 @@ impl PaintAppWindow {
                         } else if alt {
                             me.handle_action("rotate180");
                         } else {
-                            let cur = me.ribbon.rulers_chk.is_active();
-                            me.ribbon.rulers_chk.set_active(!cur);
+                            let cur = me.rulers_chk.is_active();
+                            me.rulers_chk.set_active(!cur);
                         }
                         return glib::Propagation::Stop;
                     }
                     gdk::Key::g | gdk::Key::G => {
-                        let cur = me.ribbon.grid_chk.is_active();
-                        me.ribbon.grid_chk.set_active(!cur);
+                        let cur = me.grid_chk.is_active();
+                        me.grid_chk.set_active(!cur);
                         return glib::Propagation::Stop;
                     }
                     gdk::Key::h | gdk::Key::H if shift => {
